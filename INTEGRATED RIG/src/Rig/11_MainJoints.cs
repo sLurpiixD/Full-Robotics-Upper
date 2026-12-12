@@ -73,7 +73,9 @@ namespace robotics_control
 
         private readonly bool[] _wristSeeded = new bool[2];
         private readonly bool[] _thumbKnown = new bool[2];
-        private readonly Vector3[] _thumbAxis = new Vector3[2];
+        private readonly Vector3[] _thumbLocalAxis = new Vector3[2];
+        private readonly Vector3[] _thumbCandidate = new Vector3[2];
+        private readonly int[] _thumbCandidateCount = new int[2];
 
         public void Reset()
         {
@@ -96,7 +98,9 @@ namespace robotics_control
             {
                 _wristSeeded[i] = false;
                 _thumbKnown[i] = false;
-                _thumbAxis[i] = Vector3.Zero;
+                _thumbLocalAxis[i] = Vector3.Zero;
+                _thumbCandidate[i] = Vector3.Zero;
+                _thumbCandidateCount[i] = 0;
             }
 
             for (int i = 0; i < _lengths.Length; i++)
@@ -420,18 +424,77 @@ namespace robotics_control
             return _wristSeeded[left ? 0 : 1];
         }
 
-        public void LatchThumbSide(bool left, Vector3 axis)
+        public void LatchThumbSide(bool left, Vector3 cameraAxis,
+                                   Quaternion wristOrientation, bool wristValid)
         {
             int index = left ? 0 : 1;
-            _thumbAxis[index] = axis;
+            if (!wristValid || wristOrientation.LengthSquared() < 1e-9f)
+                return;
+
+            // Keep the side in the hand's own frame. A camera-space vector would
+            // look like a thumb jump every time the operator rotates the wrist.
+            Quaternion rotation = Quaternion.Normalize(wristOrientation);
+            _thumbLocalAxis[index] = Vector3.Transform(
+                cameraAxis, Quaternion.Conjugate(rotation));
             _thumbKnown[index] = true;
         }
 
-        public bool TryGetThumbSide(bool left, out Vector3 axis)
+        public bool HasThumbSide(bool left)
+        {
+            return _thumbKnown[left ? 0 : 1];
+        }
+
+        /// <summary>
+        /// The latched thumb side in camera space for the current hand pose. The
+        /// stored axis is hand-local, so this rotates with the wrist and stays a
+        /// fair comparison for the raw thumb.
+        /// </summary>
+        public bool TryGetThumbSide(bool left, Quaternion wristOrientation,
+                                    bool wristValid, out Vector3 axis)
         {
             int index = left ? 0 : 1;
-            axis = _thumbAxis[index];
-            return _thumbKnown[index];
+            axis = Vector3.Zero;
+            if (!_thumbKnown[index] || !wristValid ||
+                wristOrientation.LengthSquared() < 1e-9f)
+                return false;
+
+            Quaternion rotation = Quaternion.Normalize(wristOrientation);
+            axis = Vector3.Transform(_thumbLocalAxis[index], rotation);
+            return axis.LengthSquared() > 1e-6f;
+        }
+
+        /// <summary>
+        /// Clears the pending latch candidate for one hand. Called whenever a
+        /// frame cannot contribute (hand closed, palm edge-on, thumb missing), so
+        /// the five agreeing frames must be consecutive.
+        /// </summary>
+        public void ResetThumbCandidate(bool left)
+        {
+            int index = left ? 0 : 1;
+            _thumbCandidateCount[index] = 0;
+            _thumbCandidate[index] = Vector3.Zero;
+        }
+
+        /// <summary>
+        /// Counts consecutive frames whose thumb-side axis agrees within 20
+        /// degrees. The fifth one confirms the side, so a thumb that flickers
+        /// onto the index finger for a frame or two cannot latch.
+        /// </summary>
+        public bool ConfirmThumbSide(bool left, Vector3 candidate)
+        {
+            int index = left ? 0 : 1;
+            if (_thumbCandidateCount[index] > 0 &&
+                _thumbCandidate[index].LengthSquared() > 1e-6f &&
+                candidate.LengthSquared() > 1e-6f &&
+                Vector3.Dot(Vector3.Normalize(_thumbCandidate[index]),
+                            Vector3.Normalize(candidate)) < 0.94f)
+            {
+                _thumbCandidateCount[index] = 0;
+            }
+
+            _thumbCandidate[index] = candidate;
+            _thumbCandidateCount[index]++;
+            return _thumbCandidateCount[index] >= 5;
         }
     }
 
@@ -513,6 +576,33 @@ namespace robotics_control
         public bool HandTipRValid;
         public bool ThumbRValid;
 
+        // Sensor-inferred hints. The sensor guessed these from their neighbours;
+        // they are not measurements, so the *Valid flag stays false and they never
+        // satisfy a calibration gate. A part that can tolerate a guessed joint
+        // reads *Observed instead, so an inferred elbow no longer holds a wrist.
+        public bool ElbowLInferred;
+        public bool WristLInferred;
+        public bool HandLInferred;
+        public bool HandTipLInferred;
+        public bool ThumbLInferred;
+        public bool ElbowRInferred;
+        public bool WristRInferred;
+        public bool HandRInferred;
+        public bool HandTipRInferred;
+        public bool ThumbRInferred;
+
+        /// <summary>Measured or sensor-inferred: usable for motion, not calibration.</summary>
+        public bool ElbowLObserved { get { return ElbowLValid || ElbowLInferred; } }
+        public bool WristLObserved { get { return WristLValid || WristLInferred; } }
+        public bool HandLObserved { get { return HandLValid || HandLInferred; } }
+        public bool HandTipLObserved { get { return HandTipLValid || HandTipLInferred; } }
+        public bool ThumbLObserved { get { return ThumbLValid || ThumbLInferred; } }
+        public bool ElbowRObserved { get { return ElbowRValid || ElbowRInferred; } }
+        public bool WristRObserved { get { return WristRValid || WristRInferred; } }
+        public bool HandRObserved { get { return HandRValid || HandRInferred; } }
+        public bool HandTipRObserved { get { return HandTipRValid || HandTipRInferred; } }
+        public bool ThumbRObserved { get { return ThumbRValid || ThumbRInferred; } }
+
         /// <summary>
         /// Wrist joint orientation, carried only for the right elbow's forearm
         /// twist. The left elbow measures its twist from the thumb instead, so
@@ -522,6 +612,13 @@ namespace robotics_control
         public bool WristLOrientationValid;
         public Quaternion WristROrientation;
         public bool WristROrientationValid;
+
+        // Forearm frames from the sensor, used as the elbow roll's second
+        // opinion. See 10_BodySnapshot.cs.
+        public Quaternion ElbowLOrientation;
+        public bool ElbowLOrientationValid;
+        public Quaternion ElbowROrientation;
+        public bool ElbowROrientationValid;
 
         // Face orientation for the neck module. The landmarks themselves stay in
         // FaceSnapshot; only what the neck solve needs is copied here. The
@@ -562,6 +659,17 @@ namespace robotics_control
         /// </summary>
         public bool HandSideL;
         public bool HandSideR;
+
+        /// <summary>
+        /// The latched thumb-side axis, in camera space, for diagnostics and for
+        /// the elbow roll's sign check. It is not a per-frame thumb measurement:
+        /// it is only replaced when a stable open palm clearly shows the other
+        /// side.
+        /// </summary>
+        public Vector3 HandSideAxisL;
+        public bool HandSideAxisLValid;
+        public Vector3 HandSideAxisR;
+        public bool HandSideAxisRValid;
 
         /// <summary>
         /// True when every joint needed for a calibration was measured. An
@@ -938,11 +1046,15 @@ namespace robotics_control
 
             // Latch the thumb side from a real, open, camera-facing hand before
             // the leaves are placed, so a fresh latch orients them this frame.
-            LatchThumbSide(memory, pos, reported, true);
-            LatchThumbSide(memory, pos, reported, false);
+            LatchThumbSide(memory, pos, reported, true,
+                           body.WristLOrientation, body.WristLOrientationValid);
+            LatchThumbSide(memory, pos, reported, false,
+                           body.WristROrientation, body.WristROrientationValid);
 
-            PlaceLeaves(memory, nowTick, pos, drawn, reported, true, lateral, worldFront, up);
-            PlaceLeaves(memory, nowTick, pos, drawn, reported, false, lateral, worldFront, up);
+            PlaceLeaves(memory, nowTick, pos, drawn, reported, true, lateral, worldFront, up,
+                        body.WristLOrientation, body.WristLOrientationValid);
+            PlaceLeaves(memory, nowTick, pos, drawn, reported, false, lateral, worldFront, up,
+                        body.WristROrientation, body.WristROrientationValid);
 
             MainJoints s = new MainJoints();
             s.SpineShoulder = pos[JointPoseMemory.SpineShoulder];
@@ -979,6 +1091,17 @@ namespace robotics_control
             s.HandTipRValid = reported[JointPoseMemory.HandTipR];
             s.ThumbRValid = reported[JointPoseMemory.ThumbR];
 
+            s.ElbowLInferred = inferred[JointPoseMemory.ElbowL];
+            s.WristLInferred = inferred[JointPoseMemory.WristL];
+            s.HandLInferred = inferred[JointPoseMemory.HandL];
+            s.HandTipLInferred = inferred[JointPoseMemory.HandTipL];
+            s.ThumbLInferred = inferred[JointPoseMemory.ThumbL];
+            s.ElbowRInferred = inferred[JointPoseMemory.ElbowR];
+            s.WristRInferred = inferred[JointPoseMemory.WristR];
+            s.HandRInferred = inferred[JointPoseMemory.HandR];
+            s.HandTipRInferred = inferred[JointPoseMemory.HandTipR];
+            s.ThumbRInferred = inferred[JointPoseMemory.ThumbR];
+
             int drawnCount = 0;
             int measuredCount = 0;
             for (int i = 0; i < JointPoseMemory.Count; i++)
@@ -1008,13 +1131,21 @@ namespace robotics_control
             if (reported[JointPoseMemory.WristR] && memory != null)
                 memory.MarkWristSeeded(false);
 
-            Vector3 thumbAxis;
+            Vector3 thumbAxisL = Vector3.Zero, thumbAxisR = Vector3.Zero;
             s.WristSeedL = reported[JointPoseMemory.WristL] ||
                            (memory != null && memory.IsWristSeeded(true));
             s.WristSeedR = reported[JointPoseMemory.WristR] ||
                            (memory != null && memory.IsWristSeeded(false));
-            s.HandSideL = memory != null && memory.TryGetThumbSide(true, out thumbAxis);
-            s.HandSideR = memory != null && memory.TryGetThumbSide(false, out thumbAxis);
+            s.HandSideL = memory != null && memory.HasThumbSide(true);
+            s.HandSideR = memory != null && memory.HasThumbSide(false);
+            s.HandSideAxisLValid = memory != null &&
+                memory.TryGetThumbSide(true, body.WristLOrientation,
+                                       body.WristLOrientationValid, out thumbAxisL);
+            s.HandSideAxisRValid = memory != null &&
+                memory.TryGetThumbSide(false, body.WristROrientation,
+                                       body.WristROrientationValid, out thumbAxisR);
+            s.HandSideAxisL = thumbAxisL;
+            s.HandSideAxisR = thumbAxisR;
 
             s.Partial = HasComputed(s);
             s.CoverageText = string.Format("neck {0}/2  L {1}/4  R {2}/4",
@@ -1032,6 +1163,12 @@ namespace robotics_control
             s.WristROrientation = body.WristROrientation;
             s.WristROrientationValid = body.WristROrientationValid &&
                 ServoOutputGuard.Finite(body.WristROrientation.LengthSquared());
+            s.ElbowLOrientation = body.ElbowLOrientation;
+            s.ElbowLOrientationValid = body.ElbowLOrientationValid &&
+                ServoOutputGuard.Finite(body.ElbowLOrientation.LengthSquared());
+            s.ElbowROrientation = body.ElbowROrientation;
+            s.ElbowROrientationValid = body.ElbowROrientationValid &&
+                ServoOutputGuard.Finite(body.ElbowROrientation.LengthSquared());
 
             // Face orientation is optional. A missing face holds the neck, the
             // same way the standalone neck build holds when the face drops.
@@ -1041,7 +1178,8 @@ namespace robotics_control
                 s.HeadRollDeg = face.HeadRollDeg;
                 s.HeadRollValid = face.HeadRollValid;
                 s.FaceQuaternion = face.Quaternion;
-                s.FaceOrientationValid = face.OrientationValid && ServoOutputGuard.Finite(face.Quaternion.LengthSquared());
+                s.FaceOrientationValid = face.OrientationValid &&
+                    ServoOutputGuard.Finite(face.Quaternion.LengthSquared());
             }
 
             // Calibration is measured-only, like every other channel gate: an
@@ -1435,7 +1573,8 @@ namespace robotics_control
         /// </summary>
         private static void PlaceLeaves(JointPoseMemory memory, int nowTick, Vector3[] pos,
                                         bool[] drawn, bool[] reported, bool left,
-                                        Vector3 lateral, Vector3 worldFront, Vector3 up)
+                                        Vector3 lateral, Vector3 worldFront, Vector3 up,
+                                        Quaternion wristOrientation, bool wristValid)
         {
             int wrist = left ? JointPoseMemory.WristL : JointPoseMemory.WristR;
             int hand = left ? JointPoseMemory.HandL : JointPoseMemory.HandR;
@@ -1463,7 +1602,8 @@ namespace robotics_control
                 return;
 
             Vector3 axis = Vector3.Zero;
-            bool thumbKnown = memory != null && memory.TryGetThumbSide(left, out axis);
+            bool thumbKnown = memory != null &&
+                memory.TryGetThumbSide(left, wristOrientation, wristValid, out axis);
             if (!reported[thumb] ||
                 !WithinRange(pos[thumb] - pos[hand], 0.03f, 0.10f))
             {
@@ -1486,7 +1626,8 @@ namespace robotics_control
         /// happens the arm still draws, but its side is reported as unconfirmed.
         /// </summary>
         private static void LatchThumbSide(JointPoseMemory memory, Vector3[] pos,
-                                           bool[] reported, bool left)
+                                           bool[] reported, bool left,
+                                           Quaternion wristOrientation, bool wristValid)
         {
             if (memory == null)
                 return;
@@ -1497,24 +1638,49 @@ namespace robotics_control
             int thumb = left ? JointPoseMemory.ThumbL : JointPoseMemory.ThumbR;
 
             if (!reported[wrist] || !reported[hand] || !reported[tip] || !reported[thumb])
+            {
+                memory.ResetThumbCandidate(left);
                 return;
+            }
 
-            if (!PalmFacesCamera(pos[wrist], pos[tip], pos[thumb]))
+            // Open hand, palm facing the camera, thumb clearly away from the
+            // fingers. PalmFacesCamera checks the thumb/tip separation; the
+            // extra distance rejects a fist whose tip sits on the palm centre.
+            if (!PalmFacesCamera(pos[wrist], pos[tip], pos[thumb]) ||
+                Vector3.Distance(pos[tip], pos[hand]) < 0.04f)
+            {
+                memory.ResetThumbCandidate(left);
                 return;
+            }
 
             Vector3 candidate;
             if (!ThumbSideAxis(pos[wrist], pos[hand], pos[thumb], out candidate))
+            {
+                memory.ResetThumbCandidate(left);
+                return;
+            }
+
+            // The side is confirmed only after five consecutive agreeing frames,
+            // so one mis-tracked thumb cannot latch it.
+            if (!memory.ConfirmThumbSide(left, candidate))
                 return;
 
-            Vector3 axis;
-            bool latched = memory.TryGetThumbSide(left, out axis);
-            float agreement = latched ? Vector3.Dot(candidate, axis) : 1f;
+            bool hasLatch = memory.HasThumbSide(left);
+            Vector3 axis = Vector3.Zero;
+            bool haveAxis = memory.TryGetThumbSide(
+                left, wristOrientation, wristValid, out axis);
 
-            // The dead band keeps a near edge-on hand from re-latching a mirrored
-            // axis every frame: the candidate must agree with the latched axis
-            // within 25 degrees, or be clearly the other side beyond 150.
-            if (agreement > 0.9063f || agreement < -0.8660f)
-                memory.LatchThumbSide(left, candidate);
+            // First good open palm latches the side. Afterwards only a candidate
+            // that is clearly the other side (beyond 150 degrees) replaces it;
+            // ordinary thumb jitter and 25-degree drift never re-latch.
+            if (!hasLatch)
+            {
+                memory.LatchThumbSide(left, candidate, wristOrientation, wristValid);
+            }
+            else if (haveAxis && Vector3.Dot(candidate, axis) < -0.8660f)
+            {
+                memory.LatchThumbSide(left, candidate, wristOrientation, wristValid);
+            }
         }
 
         /// <summary>
@@ -1652,6 +1818,17 @@ namespace robotics_control
             s.HandTipRValid = to.HandTipRValid;
             s.ThumbRValid = to.ThumbRValid;
 
+            s.ElbowLInferred = to.ElbowLInferred;
+            s.WristLInferred = to.WristLInferred;
+            s.HandLInferred = to.HandLInferred;
+            s.HandTipLInferred = to.HandTipLInferred;
+            s.ThumbLInferred = to.ThumbLInferred;
+            s.ElbowRInferred = to.ElbowRInferred;
+            s.WristRInferred = to.WristRInferred;
+            s.HandRInferred = to.HandRInferred;
+            s.HandTipRInferred = to.HandTipRInferred;
+            s.ThumbRInferred = to.ThumbRInferred;
+
             // Draw state and confidence follow the newest sample: a joint that is
             // missing now must not keep drawing its old position.
             Array.Copy(to._drawable, s._drawable, JointPoseMemory.Count);
@@ -1682,6 +1859,14 @@ namespace robotics_control
             s.WristLOrientationValid = to.WristLOrientationValid;
             s.WristROrientation = to.WristROrientation;
             s.WristROrientationValid = to.WristROrientationValid;
+            s.ElbowLOrientation = to.ElbowLOrientation;
+            s.ElbowLOrientationValid = to.ElbowLOrientationValid;
+            s.ElbowROrientation = to.ElbowROrientation;
+            s.ElbowROrientationValid = to.ElbowROrientationValid;
+            s.HandSideAxisL = to.HandSideAxisL;
+            s.HandSideAxisLValid = to.HandSideAxisLValid;
+            s.HandSideAxisR = to.HandSideAxisR;
+            s.HandSideAxisRValid = to.HandSideAxisRValid;
             s.CalibrationReady = to.CalibrationReady;
             s.CalibrationExact = to.CalibrationExact;
             s.TrackingReport = to.TrackingReport;

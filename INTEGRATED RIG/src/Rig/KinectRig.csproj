@@ -50,6 +50,7 @@
     </Compile>
     <Compile Include="UiTheme.cs" />
     <Compile Include="SkeletonDisplayConfig.cs" />
+    <Compile Include="ReadoutTable.cs" />
     <Compile Include="Skeleton3DView.cs">
       <SubType>UserControl</SubType>
     </Compile>
@@ -67,6 +68,7 @@
     <Compile Include="individual-parts\RightShoulder\21_RightShoulder-forward-kinematics.cs" />
     <Compile Include="individual-parts\LeftShoulder\20_LeftShoulder-inverse-kinematics.cs" />
     <Compile Include="individual-parts\LeftShoulder\21_LeftShoulder-forward-kinematics.cs" />
+    <Compile Include="individual-parts\ForearmRoll.cs" />
     <Compile Include="individual-parts\RightElbow\20_RightElbow-inverse-kinematics.cs" />
     <Compile Include="individual-parts\LeftElbow\20_LeftElbow-inverse-kinematics.cs" />
     <Compile Include="individual-parts\RightWrist\20_RightWrist-inverse-kinematics.cs" />

@@ -114,6 +114,15 @@ namespace robotics_control
         public Quaternion WristROrientation;
         public bool WristROrientationValid;
 
+        // Elbow orientation. This is the forearm's own frame from the sensor and
+        // is the elbow roll's second opinion: it stands in when the wrist
+        // orientation drops, after being aligned to the wrist while both are
+        // valid. Like every orientation, a missing one stays invalid.
+        public Quaternion ElbowLOrientation;
+        public bool ElbowLOrientationValid;
+        public Quaternion ElbowROrientation;
+        public bool ElbowROrientationValid;
+
         /// <summary>
         /// Distance from the sensor to the torso in metres, 0 when no torso joint
         /// was available. The body range is quoted at the sensor, and the chest is
@@ -257,6 +266,12 @@ namespace robotics_control
             ReadOrientation(body, JointType.WristRight,
                             out snapshot.WristROrientation,
                             out snapshot.WristROrientationValid);
+            ReadOrientation(body, JointType.ElbowLeft,
+                            out snapshot.ElbowLOrientation,
+                            out snapshot.ElbowLOrientationValid);
+            ReadOrientation(body, JointType.ElbowRight,
+                            out snapshot.ElbowROrientation,
+                            out snapshot.ElbowROrientationValid);
 
             // How far away this body is. The chest is preferred because it is
             // stable; the neck and head are the fallbacks when the chest is the

@@ -234,9 +234,19 @@ namespace robotics_control
                 case "settings-defaults":
                     return CliSettingsDefaults();
                 case "camera":
-                    return CliSetCheck(chkShowCamera, argument, "camera");
+                    {
+                        string camera = CliSetCheck(chkShowCamera, argument, "camera");
+                        if (chkShowCamera != null)
+                            ApplyKinectConfig();
+                        return camera;
+                    }
                 case "overlay":
-                    return CliSetCheck(chkSkeletonOverlay, argument, "overlay");
+                    {
+                        string overlay = CliSetCheck(chkSkeletonOverlay, argument, "overlay");
+                        if (chkSkeletonOverlay != null)
+                            ApplyKinectConfig();
+                        return overlay;
+                    }
                 case "body":
                     return CliBody();
 #if !DEMO_PLACEHOLDER
@@ -245,6 +255,12 @@ namespace robotics_control
 #endif
                 case "wrist":
                     return CliWrist();
+                case "elbow":
+                    return CliElbow();
+                case "thumb":
+                    return CliThumb();
+                case "neck":
+                    return CliNeck();
                 case "flip-2d":
                     return CliSetCheck(chkAdvancedFlip2D, argument, "flip-2d");
                 case "ui-rate":
@@ -332,6 +348,9 @@ namespace robotics_control
                 "  face   dump the landmark and rotation-only face samples\r\n" +
 #endif
                 "  wrist   dump both wrist frames, channel states and hold reasons\r\n" +
+                "  elbow   dump both elbow rolls, orientation sources and channel states\r\n" +
+                "  thumb   dump raw thumb side, latched side and agreement\r\n" +
+                "  neck    dump neck calibration, absolute face angles and channels 0-4\r\n" +
                 "  servo <#absolute> <column> <value>   skeleton <row> visible <on|off>\r\n" +
                 "  param <key> <value>   edit one Additional parameter; param reset asks first\r\n" +
                 "  angles   dump the 19 channel angles and the shoulder joint angles\r\n" +
@@ -819,11 +838,11 @@ namespace robotics_control
             text.Append("  R calib ").Append(_ik.WristIsCalibrated ? 1 : 0);
             if (s != null)
             {
-                text.Append(" | elbow ").Append(Flag(s.ElbowRValid))
-                    .Append(" wrist ").Append(Flag(s.WristRValid))
-                    .Append(" hand ").Append(Flag(s.HandRValid))
-                    .Append(" tip ").Append(Flag(s.HandTipRValid))
-                    .Append(" thumb ").Append(Flag(s.ThumbRValid));
+                text.Append(" | elbow ").Append(Flag(s.ElbowRValid, s.ElbowRInferred))
+                    .Append(" wrist ").Append(Flag(s.WristRValid, s.WristRInferred))
+                    .Append(" hand ").Append(Flag(s.HandRValid, s.HandRInferred))
+                    .Append(" tip ").Append(Flag(s.HandTipRValid, s.HandTipRInferred))
+                    .Append(" thumb ").Append(Flag(s.ThumbRValid, s.ThumbRInferred));
             }
             else
             {
@@ -837,10 +856,10 @@ namespace robotics_control
             text.Append("  L calib ").Append(_ik.LeftWristIsCalibrated ? 1 : 0);
             if (s != null)
             {
-                text.Append(" | elbow ").Append(Flag(s.ElbowLValid))
-                    .Append(" wrist ").Append(Flag(s.WristLValid))
-                    .Append(" hand ").Append(Flag(s.HandLValid))
-                    .Append(" tip ").Append(Flag(s.HandTipLValid));
+                text.Append(" | elbow ").Append(Flag(s.ElbowLValid, s.ElbowLInferred))
+                    .Append(" wrist ").Append(Flag(s.WristLValid, s.WristLInferred))
+                    .Append(" hand ").Append(Flag(s.HandLValid, s.HandLInferred))
+                    .Append(" tip ").Append(Flag(s.HandTipLValid, s.HandTipLInferred));
             }
             else
             {
@@ -853,9 +872,193 @@ namespace robotics_control
             return text.ToString().TrimEnd();
         }
 
+        /// <summary>
+        /// Both elbow rolls, the orientation sources behind them and whether the
+        /// thumb latch exists. The roll is no longer read from the thumb; this
+        /// line proves which source each side used this frame.
+        /// </summary>
+        private string CliElbow()
+        {
+            MainJoints s = _latestSnapshot;
+            StringBuilder text = new StringBuilder();
+            text.AppendLine("elbow");
+
+            text.Append("  R roll src ").Append(_ik.RightElbowRollSource);
+            if (s != null)
+            {
+                text.Append(" | wrist ori ").Append(Flag(s.WristROrientationValid))
+                    .Append(" | elbow ori ").Append(Flag(s.ElbowROrientationValid))
+                    .Append(" | thumb ").Append(Flag(s.ThumbRValid, s.ThumbRInferred));
+            }
+            else
+            {
+                text.Append(" | no body");
+            }
+            text.Append(" | ch12 ").Append(StateChar(12)).AppendLine();
+
+            text.Append("  L roll src ").Append(_ik.LeftElbowRollSource);
+            if (s != null)
+            {
+                text.Append(" | wrist ori ").Append(Flag(s.WristLOrientationValid))
+                    .Append(" | elbow ori ").Append(Flag(s.ElbowLOrientationValid))
+                    .Append(" | thumb ").Append(Flag(s.ThumbLValid, s.ThumbLInferred));
+            }
+            else
+            {
+                text.Append(" | no body");
+            }
+            text.Append(" | ch14 ").Append(StateChar(14));
+
+            return text.ToString().TrimEnd();
+        }
+
+        /// <summary>
+        /// The raw thumb side beside the latched side. The rig only uses the
+        /// latched one; a large agreement angle is the jump that used to reach
+        /// the elbow roll and now does not.
+        /// </summary>
+        private string CliThumb()
+        {
+            MainJoints s = _latestSnapshot;
+            StringBuilder text = new StringBuilder();
+            text.AppendLine("thumb");
+            AppendThumbLine(text, s, true);
+            AppendThumbLine(text, s, false);
+            return text.ToString().TrimEnd();
+        }
+
+        private static void AppendThumbLine(StringBuilder text, MainJoints s, bool left)
+        {
+            text.Append(left ? "  L" : "  R");
+            if (s == null)
+            {
+                text.AppendLine(" | no body");
+                return;
+            }
+
+            Vector3 wrist = left ? s.WristL : s.WristR;
+            Vector3 hand = left ? s.HandL : s.HandR;
+            Vector3 thumb = left ? s.ThumbL : s.ThumbR;
+            bool wristOk = left ? s.WristLObserved : s.WristRObserved;
+            bool handOk = left ? s.HandLObserved : s.HandRObserved;
+            bool thumbOk = left ? s.ThumbLObserved : s.ThumbRObserved;
+            bool latched = left ? s.HandSideL : s.HandSideR;
+            Vector3 latchedAxis = left ? s.HandSideAxisL : s.HandSideAxisR;
+
+            Vector3 rawSide = Vector3.Zero;
+            bool haveRaw = false;
+            if (wristOk && handOk && thumbOk)
+            {
+                Vector3 bone = hand - wrist;
+                float boneLength = bone.Length();
+                if (boneLength > 1e-4f)
+                {
+                    Vector3 boneDir = bone / boneLength;
+                    Vector3 thumbVec = thumb - hand;
+                    Vector3 projected = thumbVec - Vector3.Dot(thumbVec, boneDir) * boneDir;
+                    if (projected.LengthSquared() > 1e-6f)
+                    {
+                        rawSide = Vector3.Normalize(projected);
+                        haveRaw = true;
+                    }
+                }
+            }
+
+            bool haveAgreement = haveRaw && latched &&
+                                 latchedAxis.LengthSquared() > 1e-6f;
+            float agreement = 0f;
+            if (haveAgreement)
+            {
+                float dot = Vector3.Dot(rawSide, Vector3.Normalize(latchedAxis));
+                dot = Math.Max(-1f, Math.Min(1f, dot));
+                agreement = (float)(Math.Acos(dot) * (180.0 / Math.PI));
+            }
+
+            text.Append(" latched ").Append(Flag(latched));
+            if (latched)
+                text.Append(' ').Append(Vec3(latchedAxis));
+            text.Append(" | raw ").Append(haveRaw ? Vec3(rawSide) : "none");
+            text.Append(" | agree ").Append(haveAgreement
+                ? agreement.ToString("0.0", CultureInfo.InvariantCulture) + " deg"
+                : "--");
+            text.Append(" | thumb ")
+                .Append(Flag(thumbOk, left ? s.ThumbLInferred : s.ThumbRInferred));
+            text.AppendLine();
+        }
+
+        private static string Vec3(Vector3 v)
+        {
+            return "(" +
+                v.X.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture) + "," +
+                v.Y.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture) + "," +
+                v.Z.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture) + ")";
+        }
+
+        /// <summary>
+        /// Neck zero state and the absolute face angles it is judged against.
+        /// "forward 1" means the app would accept the current head as the neck
+        /// zero; "calib 0" means it is still waiting for that pose.
+        /// </summary>
+        private string CliNeck()
+        {
+            MainJoints s = _latestSnapshot;
+            StringBuilder text = new StringBuilder();
+            text.AppendLine("neck");
+            text.Append("  calib ").Append(_ik.NeckIsCalibrated ? 1 : 0);
+
+            if (s != null)
+            {
+                text.Append(" | face rot ").Append(Flag(s.FaceOrientationValid))
+                    .Append(" conf ")
+                    .Append(s.FaceConfidence.ToString("0.00", CultureInfo.InvariantCulture));
+
+                float yaw = 0f, pitch = 0f, roll = 0f;
+                bool haveAngles = false;
+                bool forward = false;
+                if (s.FaceOrientationValid)
+                {
+                    System.Numerics.Vector4 q = s.FaceQuaternion;
+                    Quaternion face = new Quaternion(q.X, q.Y, q.Z, q.W);
+                    if (face.LengthSquared() > 1e-6f)
+                    {
+                        face = Quaternion.Normalize(face);
+                        NeckModule.FaceAngles(face, out yaw, out pitch, out roll);
+                        forward = NeckModule.IsForwardFacing(face);
+                        haveAngles = true;
+                    }
+                }
+
+                text.Append(" | yaw ").Append(haveAngles
+                        ? yaw.ToString("0.0", CultureInfo.InvariantCulture) : "--")
+                    .Append(" pitch ").Append(haveAngles
+                        ? pitch.ToString("0.0", CultureInfo.InvariantCulture) : "--")
+                    .Append(" roll ").Append(haveAngles
+                        ? roll.ToString("0.0", CultureInfo.InvariantCulture) : "--")
+                    .Append(" | forward ").Append(forward ? 1 : 0);
+
+                text.Append(" | ch0-4 ");
+                for (int i = 0; i < 5; i++)
+                    text.Append(StateChar(i));
+            }
+            else
+            {
+                text.Append(" | no body");
+            }
+
+            return text.ToString().TrimEnd();
+        }
+
         private static string Flag(bool value)
         {
             return value ? "1" : "0";
+        }
+
+        /// <summary>1 = measured, 1i = sensor-inferred hint, 0 = missing.</summary>
+        private static string Flag(bool value, bool inferred)
+        {
+            if (value)
+                return "1";
+            return inferred ? "1i" : "0";
         }
 
         private string StateChar(int channel)

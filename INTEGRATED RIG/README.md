@@ -31,6 +31,7 @@ INTEGRATED RIG\
   Arduino ino\Kinect_Servo_Controller\   the unchanged 19-channel sketch
   tools\math, tools\derivation\  the Python oracles
   tools\test\ui\                 the console harness used to test the window
+  docs\forearm-roll.png          the shared elbow-roll diagram
   bin\Demos\                     build output
 ```
 
@@ -172,20 +173,25 @@ thumb visible.
 - **Shoulders**: the solver builds a provisional reference from the first body, so
   they move immediately. Click **Calibrate** in the arms-forward pose to refine
   the reference and zero the shoulder roll.
-- **Elbows**: the first valid frame latches the roll neutral, exactly like the
-  standalone builds. **Calibrate** re-zeroes both elbows on the pose being held.
-- **Right wrist**: auto-zero on the first frame where the hand line is straight
-  with the forearm (dot >= 0.97) with the tip and thumb tracked. **Calibrate**
-  re-zeroes on demand.
+- **Elbows**: both sides now share `ForearmRollTracker` (`ForearmRoll.cs`). The
+  first forearm-forward frame latches the roll neutral; the wrist joint
+  orientation is the primary source and the elbow orientation stands in while the
+  wrist orientation drops. The thumb is not read. The left side keeps reading on a
+  straight arm; the right side keeps its bend gate. **Calibrate** re-zeroes both.
+- **Right wrist**: uses the left wrist's proven frame, mirrored (palm 60% +
+  fingertip 40%, fixed dorsal axis) and **does not read the thumb**. Auto-zero on
+  the first straight, measured hand. **Calibrate** re-zeroes on demand; the
+  15-165 / 65-140 servo limits and 3x remap are unchanged.
 - **Left wrist**: auto-zero on the first straight-hand frame with the **palm
   facing the Kinect**. It uses the handed-in left-wrist frame (palm 60% +
   fingertip 40%, fixed dorsal axis) and **does not read the thumb**, so the
   thumb-to-finger mis-tracking cannot move it. It holds the configured neutral
   (90) until that frame. No 2 s or 8 s calibration step. **Calibrate** re-zeroes
   on demand; the four input-range values are in Advanced under "Left wrist".
-- **Neck**: zeroes on the first valid face frame and holds when the face drops.
-  **Calibrate** re-zeroes from the current face. The neck is driven by the Face
-  API rotation, not by the landmark score. `build.bat` copies `Kinect20.Face.dll`
+- **Neck**: needs five consecutive forward-facing face frames before it takes the
+  neutral, then holds when the face drops. **Calibrate** re-zeroes from the
+  current face and **Zero Neck** zeroes the neck alone without touching the arms.
+  The neck is driven by the Face API rotation, not by the landmark score. `build.bat` copies `Kinect20.Face.dll`
   and the `NuiDatabase` folder beside the EXE; without them the Face API throws
   `Failed to load NuiDatabase`, the neck stays on `neck face` and every neck
   channel holds. The `face` console command prints the sample age, landmarks,
@@ -197,6 +203,19 @@ The Calibrate button still requires the arms-forward pose before it captures the
 shoulder reference. A part the pose cannot prove is left alone; the status line
 says what was captured.
 
+### Calibration library
+
+**Save As** stores the current pose and every part's zero as a named XML file in
+`bin\Demos\calibrations`. **Apply Selected** restores it without asking for the
+pose again; the file that was last applied is reopened on the next launch.
+**Delete** removes the selected file. The stored record holds the neutral pose
+and validity, the shoulder roll references, both elbow roll neutrals, both wrist
+neutrals and lengths, and the neck quaternion.
+
+The library is independent of the live **Calibrate** button: calibrating after a
+restore replaces the active state and clears the list selection, so the next
+**Save As** captures the new pose.
+
 ## 9. Part maths
 
 Each part's own file is in `src\Rig\individual-parts\` and keeps its standalone
@@ -205,14 +224,16 @@ constants and filters.
 - **Shoulders**: `20_*Shoulder-inverse-kinematics.cs`, the torso-relative
   pitch/yaw/roll with the roll held or released by elbow bend. Copied from the
   right/left packages.
-- **Left elbow**: `acos(upper . fore)` bend, thumb-vs-arm-plane twist, 0.75 bend
-  smoothing, 0.9 twist smoothing, 3 degree deadband.
-- **Right elbow**: the same bend, but forearm twist from the right wrist's own
-  `JointOrientation` against a world axis, 0.40 smoothing, 1.5 degree deadband.
-  This is the standalone right-elbow method; it is not the chain-hinge method.
-- **Right wrist**: the standalone `IkSolver` port: palm frame from wrist/hand
-  tip/thumb, EndOn/EdgeOn gating, 60 degree palm-jump guard, pitch/yaw relative to
-  the calibrated neutral.
+- **Elbows**: both sides use `ForearmRoll.cs`. Bend is `acos(upper . fore)` with
+  0.75 smoothing. Roll is the wrist joint orientation projected square to the
+  forearm against a world axis, with the elbow orientation as a second opinion
+  while the wrist orientation drops; 0.40 smoothing and a 1.5 degree dead band.
+  The thumb is not read. The left side keeps reading on a straight arm; the right
+  side keeps its bend gate. See `docs\forearm-roll.png`.
+- **Right wrist**: the left wrist's frame, mirrored: hand direction = 60% palm
+  centre + 40% fingertip, fixed camera +Z dorsal axis (no thumb), pitch/yaw
+  relative to the auto-zeroed neutral, the 30..-30 servo remap and the
+  15-165 / 65-140 limits.
 - **Left wrist**: the handed-in 2-DOF wrist: hand direction = 60% palm centre +
   40% fingertip, fixed camera +Z dorsal axis (no thumb), OneEuro angle filters,
   automatic straight-hand neutral, and the exact asymmetric `MapCentered` output
@@ -234,9 +255,10 @@ constants and filters.
 - The wrist pitch sign is the standalone measurement's sign. The servo remap is
   the place to set the physical direction; the rig profile's wrist remaps already
   reverse both channels.
-- The right elbow's world-reference twist is sensitive to the sensor's wrist-axis
+- The elbow world-reference twist is sensitive to the sensor's wrist-axis
   convention. Verify the direction on the bench before enabling output; the remap
-  and the calibration pose are the correction points.
+  and the calibration pose are the correction points. The left tracker's mirror
+  sign is the only per-side difference.
 
 ## 10. Verification without hardware
 
@@ -258,11 +280,13 @@ definitions are not the same frame as the synthetic forward chain. It also lists
 the channels that legitimately held (straight elbow, edge-on hand, yaw-limit
 guard). The expected lines are `fail 0` and a small held count.
 
-The console also exposes `parts`, `angles`, `servos`, `wrist`, `status`, `tab`,
-`shot`, `servo`, `param`, `config`, and the serial commands. See `help`.
+The console also exposes `parts`, `angles`, `servos`, `wrist`, `elbow`, `thumb`,
+`neck`, `status`, `tab`, `shot`, `servo`, `param`, `config`, and the serial
+commands. See `help`.
 `wrist` prints both wrist frames, the channel states and the hold reason, so a
-dash in the readout can be traced to a missing joint, the thumb/view gate (right)
-or the straight-hand neutral (left).
+dash in the readout can be traced to a missing joint, a missing wrist orientation
+or the straight-hand neutral. `elbow` prints each side's roll source and `thumb`
+prints the raw side beside the latched one.
 
 ## 11. Arduino
 
@@ -299,7 +323,7 @@ The pins are the ones in `Main-Default-Servo.xml` and the sketch:
 
 Each active channel, including both wrists and all five neck servos, holds its last commanded servo target during a brief tracking loss. When the Kinect Config neutral buffer expires (default 500 ms from the last trusted solve), each target approaches its own configured neutral at up to 15 degrees/s. A silent body callback also expires. Three consecutive fresh solves enable following again, capped at 45 degrees/s from the current command. The cap applies during normal following too. Existing joint smoothing and servo deadband still apply. Servo targets are open-loop commands.
 
-The joint-position One Euro filter smooths the measured velocity at 1 Hz before adapting its cutoff. The left wrist also checks for disagreement when it sees both palm and hand tip. The `wrist` console command reports missing landmarks or a rejected palm-side jump. An open-view hand that rotates substantially can recover when the wrist orientation also supports the changed palm side and forearm direction. An ambiguous flip stays held and then parks. With the updated integrated sketch, loss of the PC command stream invokes the Mega watchdog and limits the watchdog return speed for every active servo. Operator Freeze retains its explicit lock behavior.
+The joint-position One Euro filter smooths the measured velocity at 1 Hz before adapting its cutoff. Both wrists use the same palm-centre/fingertip frame and never read the thumb, so a thumb that lands on a finger cannot flip a palm side and there is no palm-side jump hold to recover from. An inferred joint is accepted for motion but never for a neutral: the `elbow`, `thumb` and `neck` console commands report which source each angle used. With the updated integrated sketch, loss of the PC command stream invokes the Mega watchdog and limits the watchdog return speed for every active servo. Operator Freeze retains its explicit lock behavior.
 
 ### Left wrist setup
 
@@ -325,12 +349,13 @@ adjust the travel.
 - The neck rows use identity remaps so the sketch's five servo targets are
   reproduced directly. The right shoulder package's neck rows were never driven
   by that build; if a horn needs mirroring, flip the row.
-- The right elbow and wrist use their own standalone measurement frames rather
-  than a shared chain frame. Servo behaviour follows the standalone code; the 3D
+- Both elbows share `ForearmRoll.cs` instead of each using its own standalone
+  roll code, and the right wrist now uses the left wrist's mirrored frame. Both
+  wrists ignore the thumb. Servo behaviour follows the standalone code; the 3D
   solved-arm overlay from the old full rig is intentionally not drawn (this
   package keeps the right-shoulder GUI, which draws the tracked body and the
   joint rings only).
-- The left wrist intentionally ignores the thumb and uses a fixed dorsal axis;
-  the right wrist still uses the thumb for its palm frame. The right wrist rows
-  use the 3x remap; the left wrist rows use the identity remap because the left
-  module writes the servo target with its asymmetric centred map.
+- Both wrists intentionally ignore the thumb and use a fixed dorsal axis. The
+  right wrist rows use the 3x remap; the left wrist rows use the identity remap
+  because the left module writes the servo target with its asymmetric centred
+  map.

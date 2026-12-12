@@ -1,43 +1,48 @@
 // System: S5 Arm Geometry & IK - right wrist.
 using System;
+using System.Diagnostics;
 using System.Numerics;
 
 namespace robotics_control
 {
-    /// <summary>How the hand presents itself to the sensor this frame.</summary>
-    internal enum WristView
-    {
-        Unavailable = 0,
-        Open = 1,
-        EndOn = 2,
-        EdgeOn = 3
-    }
-
     /// <summary>
-    /// Right wrist inverse kinematics, carried over from the standalone
-    /// RIGHT WRIST build.
+    /// Right wrist inverse kinematics.
     ///
-    /// The elbow-to-wrist line is the forearm. The wrist, hand tip and thumb
-    /// define the palm frame. Pitch and yaw are the hand direction decomposed on
-    /// that frame, relative to the pose that was calibrated. End-on and edge-on
-    /// views need the hand and tip to agree before the angles update; a palm-side
-    /// jump over 60 degrees is rejected as a thumb on the pinky side.
+    /// This is the left wrist's proven frame, mirrored to the right side: the
+    /// hand direction is a 60 / 40 blend of the palm centre and the fingertip,
+    /// and the dorsal axis is the fixed camera +Z. The thumb is deliberately not
+    /// read - it is the joint that mis-tracks onto the other fingers and used to
+    /// trip the "palm-side jump" hold on this side.
     ///
-    /// Auto-zero: the first frame with a fully straight wrist (hand line aligned
-    /// with the forearm) becomes the neutral, so the wrist pair runs as soon as
-    /// the operator shows a straight hand. Calibrate re-zeroes on demand.
+    /// Pitch and yaw are the hand direction decomposed on that frame, relative to
+    /// the neutral captured on the first straight-hand frame (auto-zero). The
+    /// module writes the joint angle; the servo rows' own remap and limits still
+    /// apply, so the right wrist keeps the 30..-30 remap and 15-165 / 65-140
+    /// servo limits this build already shipped.
     /// </summary>
     internal sealed class RightWristModule
     {
-        private const float Epsilon = 1e-9f;
+        private const float MinForearmLength = 0.08f;
+        private const float MinHandLength = 0.05f;
+        private const float MinPalmLength = 0.03f;
+        private const float PalmWeight = 0.6f;
+
+        // Mirror of the left constants. Flexion is symmetric; the lateral
+        // (deviation) axis flips because the right radial axis points the other
+        // way. Either can be reversed again from the servo row's input range.
+        private const float FlexExtDirection = -1.0f;
+        private const float DeviationDirection = 1.0f;
+
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly OneEuroFilter _pitchFilter = new OneEuroFilter(1.0, 0.03, 1.0);
+        private readonly OneEuroFilter _yawFilter = new OneEuroFilter(1.0, 0.03, 1.0);
 
         private bool _calibrated;
-        private float _neutralPitch;
-        private float _neutralYaw;
-        private float _handLength;
-        private Vector3 _lastForearm;
-        private Vector3 _lastPalmSide;
-        private Quaternion _lastWristOrientation;
+        private float _pitchOffset;
+        private float _yawOffset;
+        private float _calForearmLength;
+        private float _calPalmLength;
+        private float _calTipLength;
         private string _lastStatus = "not solved";
 
         public bool IsCalibrated
@@ -54,13 +59,42 @@ namespace robotics_control
         public void ResetCalibration()
         {
             _calibrated = false;
-            _neutralPitch = 0f;
-            _neutralYaw = 0f;
-            _handLength = 0f;
-            _lastForearm = Vector3.Zero;
-            _lastPalmSide = Vector3.Zero;
-            _lastWristOrientation = default(Quaternion);
+            _pitchOffset = 0f;
+            _yawOffset = 0f;
+            _calForearmLength = 0f;
+            _calPalmLength = 0f;
+            _calTipLength = 0f;
+            _pitchFilter.Reset();
+            _yawFilter.Reset();
+            _clock.Restart();
             _lastStatus = "reset";
+        }
+
+        public bool TryCaptureNeutral(out float offsetA, out float offsetB,
+                                      out float forearmLength, out float palmLength,
+                                      out float tipLength)
+        {
+            offsetA = _pitchOffset;
+            offsetB = _yawOffset;
+            forearmLength = _calForearmLength;
+            palmLength = _calPalmLength;
+            tipLength = _calTipLength;
+            return _calibrated;
+        }
+
+        public void RestoreNeutral(float offsetA, float offsetB, float forearmLength,
+                                   float palmLength, float tipLength)
+        {
+            _pitchOffset = offsetA;
+            _yawOffset = offsetB;
+            _calForearmLength = forearmLength;
+            _calPalmLength = palmLength;
+            _calTipLength = tipLength;
+            _pitchFilter.Reset();
+            _yawFilter.Reset();
+            _clock.Restart();
+            _calibrated = true;
+            _lastStatus = "restored";
         }
 
         /// <summary>
@@ -69,25 +103,30 @@ namespace robotics_control
         /// </summary>
         public bool Calibrate(MainJoints s)
         {
-            Vector3 forearm, direction, side, normal;
-            WristView view;
-            if (s == null || !IsCalibrationPose(s) ||
-                !TryGetWristFrame(s, out forearm, out direction, out side, out normal,
-                                  out view, false))
+            float pitch, yaw, forearmLength, palmLength, tipLength;
+            bool straight;
+            if (!MeasuredForZero(s) ||
+                !TryMeasure(s, out pitch, out yaw, out forearmLength, out palmLength,
+                            out tipLength, out straight) || !straight)
             {
-                _lastStatus = "auto-zero: straight hand + thumb needed";
+                _lastStatus = "auto-zero: straight measured hand needed";
                 return false;
             }
 
-            MeasureBend(forearm, direction, side, normal,
-                        out _neutralPitch, out _neutralYaw);
-            _handLength = Vector3.Distance(s.WristR, s.HandTipR);
-            _lastForearm = forearm;
-            _lastPalmSide = side;
-            _lastWristOrientation = MeasuredOrientation(s);
-            _calibrated = true;
+            CaptureNeutral(pitch, yaw, forearmLength, palmLength, tipLength);
             _lastStatus = "auto-zeroed";
             return true;
+        }
+
+        /// <summary>
+        /// Auto-zero and length-latch need measured joints: an inferred wrist or
+        /// hand can be tens of centimetres off, and a neutral latched on one then
+        /// fails the length guard for the rest of the session.
+        /// </summary>
+        private static bool MeasuredForZero(MainJoints s)
+        {
+            return s != null && s.ElbowRValid && s.WristRValid &&
+                   (s.HandRValid || s.HandTipRValid);
         }
 
         /// <summary>
@@ -105,190 +144,244 @@ namespace robotics_control
             int pitchChannel = (int)ServoIndex.RWristPitch;
             int yawChannel = (int)ServoIndex.RWristYaw;
 
-            // Auto-zero on the first straight-hand frame.
+            float pitch, yaw, forearmLength, palmLength, tipLength;
+            bool straight;
+            if (!TryMeasure(s, out pitch, out yaw, out forearmLength, out palmLength,
+                            out tipLength, out straight))
+            {
+                _lastStatus = "hold: elbow/wrist/hand/tip";
+                return false;
+            }
+
+            // Joint-length jump guard, same as the left project. A neutral that
+            // fails it is re-latched on the next straight, measured hand instead
+            // of holding the session forever.
+            if (_calibrated)
+            {
+                if ((_calForearmLength > 0.01f &&
+                     (forearmLength < _calForearmLength * 0.55f ||
+                      forearmLength > _calForearmLength * 1.45f)) ||
+                    (palmLength > 0f && _calPalmLength > 0.01f &&
+                     (palmLength < _calPalmLength * 0.50f ||
+                      palmLength > _calPalmLength * 1.50f)) ||
+                    (tipLength > 0f && _calTipLength > 0.01f &&
+                     (tipLength < _calTipLength * 0.50f ||
+                      tipLength > _calTipLength * 1.50f)))
+                {
+                    if (straight && MeasuredForZero(s))
+                    {
+                        CaptureNeutral(pitch, yaw, forearmLength, palmLength, tipLength);
+                    }
+                    else
+                    {
+                        _lastStatus = "hold: joint length jump";
+                        return false;
+                    }
+                }
+            }
+
+            // Auto-zero on the first straight, measured hand.
             if (!_calibrated)
             {
-                if (!Calibrate(s))
+                if (straight && MeasuredForZero(s))
+                {
+                    CaptureNeutral(pitch, yaw, forearmLength, palmLength, tipLength);
+                }
+                else
+                {
+                    _lastStatus = straight
+                        ? "auto-zero: measured wrist needed"
+                        : "hold: straight hand needed";
                     return false;
+                }
             }
 
-            Vector3 forearm, direction, side, normal;
-            WristView view;
-            if (!TryGetWristFrame(s, out forearm, out direction, out side, out normal,
-                                  out view, false))
+            double dt = _clock.Elapsed.TotalSeconds;
+            _clock.Restart();
+            if (dt > 0.5)
             {
-                _lastStatus = !s.ThumbRValid ? "hold: right thumb missing" :
-                    !s.WristRValid || !s.ElbowRValid ? "hold: forearm missing" :
-                    "hold: hand direction, thumb geometry or view";
-                return false;
+                _pitchFilter.Reset();
+                _yawFilter.Reset();
+                dt = 0.033;
             }
+            dt = Math.Max(0.010, Math.Min(0.100, dt));
 
-            if (!AcceptWristFrame(s, forearm, side, view))
-            {
-                _lastStatus = "hold: palm-side jump";
-                return false;
-            }
+            float pitchFiltered = (float)_pitchFilter.Filter(pitch, dt);
+            float yawFiltered = (float)_yawFilter.Filter(yaw, dt);
 
-            float pitch, yaw;
-            MeasureBend(forearm, direction, side, normal, out pitch, out yaw);
-
-            angles[pitchChannel] = pitch - _neutralPitch;
-            angles[yawChannel] = yaw - _neutralYaw;
+            angles[pitchChannel] = pitchFiltered - _pitchOffset;
+            angles[yawChannel] = yawFiltered - _yawOffset;
             solved[pitchChannel] = true;
             solved[yawChannel] = true;
             _lastStatus = "solved";
             return true;
         }
 
+        private void CaptureNeutral(float pitch, float yaw, float forearmLength,
+                                    float palmLength, float tipLength)
+        {
+            _pitchOffset = pitch;
+            _yawOffset = yaw;
+            _calForearmLength = forearmLength;
+            _calPalmLength = palmLength;
+            _calTipLength = tipLength;
+            _pitchFilter.Reset();
+            _yawFilter.Reset();
+            _clock.Restart();
+            _calibrated = true;
+        }
+
         /// <summary>True when the hand is straight enough to be a neutral pose.</summary>
         public static bool IsCalibrationPose(MainJoints s)
         {
-            if (s == null ||
-                !s.ElbowRValid || !s.WristRValid || !s.HandRValid ||
-                !s.HandTipRValid || !s.ThumbRValid)
-                return false;
-
-            Vector3 forearm, direction, side, normal;
-            WristView view;
-            return TryGetWristFrame(s, out forearm, out direction, out side, out normal,
-                                    out view, true) &&
-                   Vector3.Dot(forearm, direction) >= 0.97f;
+            float pitch, yaw, forearmLength, palmLength, tipLength;
+            bool straight;
+            return TryMeasure(s, out pitch, out yaw, out forearmLength, out palmLength,
+                              out tipLength, out straight) && straight;
         }
 
         /// <summary>
-        /// The palm frame for this body. Returns false when the wrist, thumb or
-        /// hand data is not reliable enough to name a direction.
+        /// One frame of the right wrist geometry. The hand direction is the
+        /// palm / fingertip blend; the dorsal axis is the fixed camera +Z, so the
+        /// thumb is never needed. Straight means the hand continues the forearm.
         /// </summary>
-        private static bool TryGetWristFrame(MainJoints s,
-                                             out Vector3 forearm, out Vector3 direction,
-                                             out Vector3 side, out Vector3 normal,
-                                             out WristView view, bool requireTip)
+        private static bool TryMeasure(MainJoints s, out float pitch, out float yaw,
+                                       out float forearmLength, out float palmLength,
+                                       out float tipLength, out bool straight)
         {
-            forearm = direction = side = normal = Vector3.Zero;
-            view = WristView.Unavailable;
+            pitch = yaw = forearmLength = palmLength = tipLength = 0f;
+            straight = false;
 
-            if (!s.ElbowRValid || !s.WristRValid || !s.ThumbRValid ||
-                !Finite(s.ElbowR) || !Finite(s.WristR) || !Finite(s.ThumbR))
+            if (s == null || !s.ElbowRObserved || !s.WristRObserved)
                 return false;
 
-            forearm = s.WristR - s.ElbowR;
-            float forearmLength = forearm.Length();
-            if (forearmLength < 0.10f)
+            Vector3 forearm = s.WristR - s.ElbowR;
+            forearmLength = forearm.Length();
+            if (forearmLength < MinForearmLength)
                 return false;
-            forearm /= forearmLength;
+            Vector3 forearmDir = Vector3.Normalize(forearm);
 
-            Vector3 tip = s.HandTipR - s.WristR;
-            float tipLength = tip.Length();
-            Vector3 hand = s.HandR - s.WristR;
-            float handLength = hand.Length();
-            bool hasHand = s.HandRValid && handLength >= 0.01f && handLength <= 0.22f;
-            bool hasTip = s.HandTipRValid && tipLength >= 0.03f && tipLength <= 0.30f;
-            float agreement = hasTip && hasHand
-                ? Vector3.Dot(tip / tipLength, hand / handLength)
-                : -1f;
-            if (hasTip && hasHand && agreement < 0.85f)
-                hasTip = false;
-            if (!hasTip && (requireTip || !hasHand))
-                return false;
+            Vector3 palmVec = Vector3.Zero;
+            Vector3 tipVec = Vector3.Zero;
+            bool palmOk = false;
+            bool tipOk = false;
 
-            direction = hasTip ? tip / tipLength : hand / handLength;
-
-            Vector3 thumb = s.ThumbR - s.WristR;
-            if (thumb.LengthSquared() > 0.22f * 0.22f)
-                return false;
-            side = thumb - direction * Vector3.Dot(thumb, direction);
-            if (side.LengthSquared() < 0.015f * 0.015f)
-                return false;
-            side = Vector3.Normalize(side);
-
-            if (s.WristR.LengthSquared() < 1e-6f)
-                return false;
-            Vector3 viewRay = Vector3.Normalize(s.WristR);
-            Vector3 viewDirection = hasHand ? hand / handLength : direction;
-            Vector3 palmNormal = Vector3.Cross(viewDirection, thumb);
-            float palmNormalLength = palmNormal.Length();
-            if (Math.Abs(Vector3.Dot(viewDirection, viewRay)) >= 0.90f)
-                view = WristView.EndOn;
-            else if (palmNormalLength < 0.015f ||
-                     Math.Abs(Vector3.Dot(palmNormal, viewRay)) <= 0.30f * palmNormalLength)
-                view = WristView.EdgeOn;
-            else
-                view = WristView.Open;
-
-            // Foreshortened or edge-on hands need both direction estimates.
-            if (view != WristView.Open && agreement < 0.94f)
-                return false;
-
-            float alignment = Vector3.Dot(direction, forearm);
-            if (alignment <= -0.95f)
-                return false;
-            Vector3 cross = Vector3.Cross(direction, forearm);
-            Quaternion alignToForearm =
-                Quaternion.Normalize(new Quaternion(cross, 1f + alignment));
-            side = Vector3.Transform(side, alignToForearm);
-            normal = Vector3.Normalize(Vector3.Cross(forearm, side));
-            return Finite(forearm) && Finite(direction) && Finite(side) && Finite(normal);
-        }
-
-        private static bool Finite(Vector3 point)
-        {
-            return ServoOutputGuard.Finite(point.X) &&
-                   ServoOutputGuard.Finite(point.Y) &&
-                   ServoOutputGuard.Finite(point.Z);
-        }
-
-        /// <summary>
-        /// Rejects a palm-side jump over 60 degrees, which is the thumb flipping
-        /// to the pinky side. Holds the previous reference until it returns.
-        /// </summary>
-        private static Quaternion MeasuredOrientation(MainJoints s)
-        {
-            Quaternion q = s.WristROrientation;
-            float length = q.LengthSquared();
-            return s.WristROrientationValid && ServoOutputGuard.Finite(length) &&
-                length > Epsilon ? Quaternion.Normalize(q) : default(Quaternion);
-        }
-
-        private bool AcceptWristFrame(MainJoints s, Vector3 forearm, Vector3 side, WristView view)
-        {
-            float alignment = Vector3.Dot(_lastForearm, forearm);
-            if (alignment <= -0.95f)
-                return false;
-
-            Quaternion rotation =
-                Quaternion.Normalize(new Quaternion(Vector3.Cross(_lastForearm, forearm),
-                                                   1f + alignment));
-            Vector3 expectedSide = Vector3.Transform(_lastPalmSide, rotation);
-            Quaternion orientation = MeasuredOrientation(s);
-            if (Vector3.Dot(expectedSide, side) < 0.5f)
+            if (s.HandRObserved)
             {
-                // A visible hand may have genuinely rolled during a dropout.
-                // Accept the new side only if the wrist orientation independently
-                // predicts both its direction and the current forearm axis.
-                if (view != WristView.Open || !s.HandTipRValid || !s.HandRValid ||
-                    orientation.LengthSquared() < 0.5f || _lastWristOrientation.LengthSquared() < 0.5f)
-                    return false;
-                Quaternion change = orientation * Quaternion.Conjugate(_lastWristOrientation);
-                if (Vector3.Dot(Vector3.Transform(_lastPalmSide, change), side) < 0.94f ||
-                    Vector3.Dot(Vector3.Transform(_lastForearm, change), forearm) < 0.94f)
-                    return false;
+                palmVec = s.HandR - s.WristR;
+                palmLength = palmVec.Length();
+                palmOk = palmLength >= MinPalmLength;
             }
 
-            _lastForearm = forearm;
-            _lastPalmSide = side;
-            _lastWristOrientation = orientation;
+            if (s.HandTipRObserved)
+            {
+                tipVec = s.HandTipR - s.WristR;
+                tipLength = tipVec.Length();
+                tipOk = tipLength >= MinHandLength;
+            }
+
+            Vector3 handDir;
+            if (palmOk && tipOk)
+            {
+                Vector3 blended = PalmWeight * Vector3.Normalize(palmVec) +
+                                  (1f - PalmWeight) * Vector3.Normalize(tipVec);
+                if (blended.Length() < 0.1f)
+                    return false;
+                handDir = Vector3.Normalize(blended);
+            }
+            else if (palmOk)
+            {
+                handDir = Vector3.Normalize(palmVec);
+            }
+            else if (tipOk)
+            {
+                handDir = Vector3.Normalize(tipVec);
+            }
+            else
+            {
+                return false;
+            }
+
+            // Fixed dorsal normal: the palm faces the Kinect, so the back of the
+            // hand points away from it (+Z). Same assumption as the left project.
+            Vector3 dorsal = Vector3.UnitZ;
+            Vector3 dorsalProj = dorsal - Vector3.Dot(dorsal, forearmDir) * forearmDir;
+            if (dorsalProj.Length() < 0.05f)
+            {
+                Vector3 fallback = Math.Abs(Vector3.Dot(Vector3.UnitY, forearmDir)) < 0.9f
+                    ? Vector3.UnitY
+                    : Vector3.UnitZ;
+                dorsalProj = fallback - Vector3.Dot(fallback, forearmDir) * forearmDir;
+            }
+
+            Vector3 dorsalAxis = Vector3.Normalize(dorsalProj);
+            Vector3 radialAxis = Vector3.Normalize(Vector3.Cross(dorsalAxis, forearmDir));
+
+            float forward = Vector3.Dot(handDir, forearmDir);
+            float flexComp = -Vector3.Dot(handDir, dorsalAxis);
+            float devComp = Vector3.Dot(handDir, radialAxis);
+
+            float rawPitch = (float)(Math.Atan2(flexComp, forward) * (180.0 / Math.PI)) *
+                             FlexExtDirection;
+            float rawYaw = (float)(Math.Atan2(devComp, forward) * (180.0 / Math.PI)) *
+                           DeviationDirection;
+
+            pitch = rawPitch;
+            yaw = rawYaw;
+            // A perfectly straight wrist can land a little below 0.97 because the
+            // hand direction is a palm/tip blend. 0.95 is the auto-zero gate, and
+            // the forearm must point toward the sensor so arms-down cannot latch
+            // a neutral the working pose then reads 30 degrees away from.
+            straight = forward >= 0.95f && forearmDir.Z <= -0.45f;
             return true;
         }
 
-        private static void MeasureBend(Vector3 forearm, Vector3 direction, Vector3 side,
-                                        Vector3 normal, out float pitch, out float yaw)
+        /// <summary>The left project's OneEuro filter, threshold defaults included.</summary>
+        private sealed class OneEuroFilter
         {
-            float forward = Vector3.Dot(direction, forearm);
-            float sideways = Vector3.Dot(direction, side);
-            float raised = Vector3.Dot(direction, normal);
-            pitch = (float)(Math.Atan2(raised,
-                Math.Sqrt(forward * forward + sideways * sideways)) * (180.0 / Math.PI));
-            yaw = (float)(Math.Atan2(sideways, forward) * (180.0 / Math.PI));
+            private readonly double _minCutoff;
+            private readonly double _beta;
+            private readonly double _dCutoff;
+            private double _xPrev;
+            private double _dxPrev;
+            private bool _has;
+
+            public OneEuroFilter(double minCutoff, double beta, double dCutoff)
+            {
+                _minCutoff = minCutoff;
+                _beta = beta;
+                _dCutoff = dCutoff;
+            }
+
+            public double Filter(double x, double dt)
+            {
+                if (!_has)
+                {
+                    _xPrev = x;
+                    _dxPrev = 0;
+                    _has = true;
+                    return x;
+                }
+
+                double dx = (x - _xPrev) / dt;
+                double dxHat = _dxPrev + Alpha(_dCutoff, dt) * (dx - _dxPrev);
+                double cutoff = _minCutoff + _beta * Math.Abs(dxHat);
+                double xHat = _xPrev + Alpha(cutoff, dt) * (x - _xPrev);
+                _xPrev = xHat;
+                _dxPrev = dxHat;
+                return xHat;
+            }
+
+            public void Reset()
+            {
+                _has = false;
+            }
+
+            private static double Alpha(double cutoff, double dt)
+            {
+                double tau = 1.0 / (2.0 * Math.PI * cutoff);
+                return 1.0 / (1.0 + tau / dt);
+            }
         }
     }
 }

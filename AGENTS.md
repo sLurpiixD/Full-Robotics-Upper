@@ -17,3 +17,7 @@ Never upload firmware, open a physical COM port or drive servos without explicit
 ## Finish
 
 Build both integrated projects after an integration change using the command in CONTRIBUTING.md. Report actual results, warnings and untested hardware separately. Keep group submissions on topic branches. Avoid force pushes and direct pushes to main. Leave review and merge to the integration team. Never commit credentials, captures, machine-specific settings or generated output.
+
+## One-way Left Elbow imports
+
+Follow LEFT ELBOW/Incoming/README.md for external solver updates. Only the solver snapshot and its source receipt belong in an import. Keep this separate from the active module. Leave integration unassigned until someone accepts it. Do not push to the external repository or assume the wrist group is integrating.

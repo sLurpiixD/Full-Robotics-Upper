@@ -1,7 +1,7 @@
 ## Responsibility
 
 - Group and link to its updated HANDOFF.md
-- Assigned integrator (leave unassigned until confirmed)
+- Integration lead: @Jiii0 (assign this PR on GitHub)
 - Reviewing teammate
 
 ## Group and change

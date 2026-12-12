@@ -2,7 +2,7 @@
 
 ## 2026-12-12 · Baseline and responsibilities
 
-**Integration lead is unassigned.** Record the person taking each PR in its description. The right wrist group supplies wrist code and test cases.
+**Integration lead is @Jiii0.** Assign incoming submissions to @Jiii0 for porting, testing and merge coordination. Have another teammate review changes authored by @Jiii0. The right wrist group supplies wrist code and test cases.
 
 - Baseline `f8085df` contains all seven modules and a 19-channel Mega sketch. Standalone changes do not propagate automatically.
 - A clean export of that baseline built KinectRig.exe and KinectRigPlaceholder.exe with `msbuild KinectRig.sln /m:1 /p:Configuration=Debug`. Architecture and unused-field warnings remain. This does not verify hardware or standalone project behavior.

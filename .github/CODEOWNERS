@@ -1,3 +1,3 @@
-# Integration reviewer for all submissions and shared files.
-# Add verified group accounts alongside the integrator on more specific lines.
-* @sLurpiixD
+# Folder review only. No repository-wide integrator has been assigned.
+# Match the space in the folder name with a single wildcard.
+/RIGHT?WRIST/ @sLurpiixD

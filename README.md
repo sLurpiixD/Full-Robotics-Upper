@@ -2,11 +2,19 @@
 
 Seven groups share one Kinect v2 solution and one 19-channel Arduino Mega controller. **Each group submits its own code. The integration team ports the change into the shared robot and tests it before merging.**
 
+## Start here with an AI assistant
+
+Open the entire clone and give your assistant this prompt. Replace RIGHT WRIST with your folder name.
+
+> Read the root AGENTS.md, README.md and CONTRIBUTING.md, then RIGHT WRIST/AGENTS.md and RIGHT WRIST/HANDOFF.md. Check the current branch and summarize our scope, entry point and pending tests before editing. Work only on our standalone component unless explicitly assigned integration. Update our handoff when done.
+
+**Integration lead is unassigned.** The right wrist group maintains its wrist submission. Repository ownership does not assign responsibility for combining the robot. The person taking a PR should read [the shared handoff](INTEGRATED%20RIG/HANDOFF.md).
+
 ## Submit a change in Visual Studio
 
 1. Accept the repository invite. Clone once into a short folder such as `C:\Rig`. Before each task, switch to `main`, pull, then create a branch using the examples below.
 2. Edit your standalone folder. If your group has its own project elsewhere, copy only the changed source and required assets into the existing folder. Keep its current layout. Leave out ZIPs, backups, generated binaries and nested Git repositories.
-3. Test your part. In Git Changes, inspect the diff, stage the intended files, commit and push your branch. Open a **draft pull request** to `main` and fill in the template. Request review from @sLurpiixD.
+3. Test your part. In Git Changes, inspect the diff, stage the intended files, commit and push your branch. Open a **draft pull request** to `main` and fill in the template. Name the agreed integrator in the PR. If unassigned, leave it in draft and ask the team who will take it.
 4. The integration team adds the port to the same branch. Coordinate before editing it again. Once merged, switch to `main` and pull. Start each new task on a fresh branch.
 
 ## Group responsibilities

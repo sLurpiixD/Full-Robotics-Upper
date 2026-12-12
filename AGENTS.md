@@ -1,6 +1,6 @@
 # Working on Full Robotics Upper
 
-Read README.md for the seven ownership mappings and CONTRIBUTING.md for handoff and verification. Paths here start at the Git root. Check git status and the current branch first. Preserve existing work and keep changes scoped to the requested part.
+Read README.md for the seven ownership mappings and CONTRIBUTING.md for handoff and verification. Paths here start at the Git root. Read AGENTS.md and HANDOFF.md in the assigned top-level folder. Update that handoff with changes and verification before finishing. The right wrist group owns its component only. Assign integration separately per PR. Check git status and the current branch first. Preserve existing work and keep changes scoped to the requested part.
 
 ## Decide which code to change
 

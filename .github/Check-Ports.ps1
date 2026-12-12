@@ -1,5 +1,7 @@
 param([string[]]$Paths = @())
 
+# Documentation alone does not require a solver port.
+$Paths = @($Paths | Where-Object { $_ -notmatch '\.md$' })
 $modules = @{
     'RIGHT WRIST' = 'RightWrist'
     'RIGHT ELBOW' = 'RightElbow'

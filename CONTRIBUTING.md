@@ -2,7 +2,7 @@
 
 ## Group handoff
 
-Push a topic branch to this repository and open a draft PR into `main`. Tell the integrator when you are done pushing. Include the source file and function, what changed, an input and expected result, and any dependency or wiring changes. Name the test you actually ran. For a source-only submission, say which external project you used to test it.
+Push a topic branch to this repository and open a draft PR into `main`. Identify a willing integrator in the PR, then tell them when you are done pushing. Until one is assigned, leave the PR in draft. Link the updated group HANDOFF.md. Include the source file and function, what changed, an input and expected result, and any dependency or wiring changes. Name the test you actually ran. For a source-only submission, say which external project you used to test it.
 
 ## Integrator checklist
 
@@ -19,4 +19,4 @@ Push a topic branch to this repository and open a draft PR into `main`. Tell the
 
 GitHub Actions builds both integrated Debug executables on pull requests to main and pushes to main. On PRs it warns when a standalone folder changed without its matching module. Shared-only fixes may legitimately trigger that warning. Explain those in the PR. A passing build can still contain an unchanged solver. It does not build the standalone projects, compile Arduino firmware, execute either app or validate motion.
 
-Use the PR workflow even when GitHub allows direct pushes. The reviewer list is maintained in `.github/CODEOWNERS`. Add confirmed group GitHub usernames with repository write access alongside the integrator when available.
+Use the PR workflow even when GitHub allows direct pushes. The only current reviewer mapping is for the right wrist submission. Add other group accounts and an integration reviewer to `.github/CODEOWNERS` once confirmed. Request reviews manually if GitHub does not route them.

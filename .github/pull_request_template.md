@@ -1,3 +1,9 @@
+## Responsibility
+
+- Group and link to its updated HANDOFF.md
+- Assigned integrator (leave unassigned until confirmed)
+- Reviewing teammate
+
 ## Group and change
 
 Group, standalone folder, changed file and function, and intended behavior

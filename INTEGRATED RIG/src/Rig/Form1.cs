@@ -237,6 +237,21 @@ public partial class Form1 : Form
         private bool _skeletonOverlay = true;
         private BodySelectionMode _bodySelection = BodySelectionMode.Closest;
 
+        // Written on the UI thread (40 ms send tick) and read by the Kinect
+        // worker callbacks, so the camera/depth work knows whether anything on
+        // screen consumes it without touching a Control off the UI thread.
+        private volatile bool _cameraViewOnScreen;
+        private volatile bool _depthViewOnScreen;
+
+        private Button _btnZeroNeck;
+        private ReadoutTable _readoutTable;
+
+        private GroupBox _groupCalibration;
+        private TextBox _txtCalibName;
+        private ListBox _lstCalibFiles;
+        private Label _lblCalibStatus;
+        private string _activeCalibrationName = string.Empty;
+
         public Form1() : this(DemoScope.All)
         {
         }
@@ -270,6 +285,7 @@ public partial class Form1 : Form
                 RunRuntimeStep("Load skeleton colours", _display.LoadFromAppSettings);
                 RunRuntimeStep("Set up UI", SetupUi);
                 RunRuntimeStep("Apply scope", ApplyScopeToUi);
+                RunRuntimeStep("Restore calibration", RestoreLastCalibration);
                 RunRuntimeStep("Initialize advanced tab", InitializeAdvancedTab);
                 RunRuntimeStep("Apply theme", ApplyTheme);
                 RunRuntimeStep("Create display controls", CreateDisplayControls);
@@ -1318,6 +1334,9 @@ public partial class Form1 : Form
             // Output & Conditioning's servo safety row, the three values the board gets
             // in the S frame.
             InitializeServoSafety();
+            CreateZeroNeckButton();
+            CreateCalibrationLibrary();
+            CreateReadoutTable();
 
             chkShowCamera.Checked = true;
             chkSkeletonOverlay.Checked = true;
@@ -1856,34 +1875,49 @@ public partial class Form1 : Form
                 sensor.IsAvailableChanged += Sensor_IsAvailableChanged;
                 sensor.Open();
 
-                MultiSourceFrameReader colorReader =
-                    sensor.OpenMultiSourceFrameReader(FrameSourceTypes.Color);
-                colorReader.MultiSourceFrameArrived += ColorReader_MultiSourceFrameArrived;
-
-                BodyFrameReader bodyReader = sensor.BodyFrameSource.OpenReader();
-                bodyReader.FrameArrived += BodyReader_FrameArrived;
-
-                DepthFrameReader depthReader = sensor.DepthFrameSource.OpenReader();
-                depthReader.FrameArrived += DepthReader_FrameArrived;
-
-                _colorReader = colorReader;
-                _bodyReader = bodyReader;
-                _depthReader = depthReader;
-
-                // Face tracking is optional. The API is computed in infrared and
-                // maps its eye/nose landmarks to the color frame; a failure here
-                // disables the face position cards and neck-roll fusion without
-                // affecting body tracking.
+                // Open the readers with no UI SynchronizationContext. The Kinect
+                // SDK captures it and posts every frame through it; that put the
+                // 1080p colour conversion, the overlay clone and the depth
+                // mapping on the UI thread, which eventually starved the window.
+                // Without a captured context the callbacks stay on the SDK's
+                // worker threads and only finished frames reach the UI.
+                SynchronizationContext previousContext = SynchronizationContext.Current;
+                SynchronizationContext.SetSynchronizationContext(null);
                 try
                 {
-                    FaceTrackSource face = new FaceTrackSource(sensor);
-                    face.Start();
-                    _face = face;
+                    MultiSourceFrameReader colorReader =
+                        sensor.OpenMultiSourceFrameReader(FrameSourceTypes.Color);
+                    colorReader.MultiSourceFrameArrived += ColorReader_MultiSourceFrameArrived;
+
+                    BodyFrameReader bodyReader = sensor.BodyFrameSource.OpenReader();
+                    bodyReader.FrameArrived += BodyReader_FrameArrived;
+
+                    DepthFrameReader depthReader = sensor.DepthFrameSource.OpenReader();
+                    depthReader.FrameArrived += DepthReader_FrameArrived;
+
+                    _colorReader = colorReader;
+                    _bodyReader = bodyReader;
+                    _depthReader = depthReader;
+
+                    // Face tracking is optional. The API is computed in infrared and
+                    // maps its eye/nose landmarks to the color frame; a failure here
+                    // disables the face position cards and neck-roll fusion without
+                    // affecting body tracking.
+                    try
+                    {
+                        FaceTrackSource face = new FaceTrackSource(sensor);
+                        face.Start();
+                        _face = face;
+                    }
+                    catch (Exception ex)
+                    {
+                        Program.LogCrash("Face tracking unavailable", ex);
+                        _face = null;
+                    }
                 }
-                catch (Exception ex)
+                finally
                 {
-                    Program.LogCrash("Face tracking unavailable", ex);
-                    _face = null;
+                    SynchronizationContext.SetSynchronizationContext(previousContext);
                 }
 
                 PopulateKinectInfo();
@@ -2984,7 +3018,10 @@ public partial class Form1 : Form
         {
             try
             {
-                if (!_showCamera)
+                // The camera box is the only consumer of this frame, and the
+                // conversion below runs on the UI thread through this callback.
+                // Skip it entirely while another tab is showing.
+                if (!IsCameraViewVisible())
                     return;
 
                 MultiSourceFrame reference = e.FrameReference.AcquireFrame();
@@ -3045,6 +3082,11 @@ public partial class Form1 : Form
         {
             try
             {
+                // The depth cloud is drawn only on the Joint tab's 3D view.
+                // Mapping ~3.4k points per frame is wasted while it is hidden.
+                if (!IsDepthViewVisible())
+                    return;
+
                 KinectSensor sensor = _sensor;
                 if (sensor == null)
                     return;
@@ -3491,6 +3533,8 @@ public partial class Form1 : Form
                 {
                     lock (_ikLock)
                         _ik.Calibrate(raw);
+                    SaveActiveCalibrationState();
+                    ClearNamedCalibrationSelection();
                     string autoText = raw.CalibrationExact
                         ? "Calibration: auto on arms-forward pose"
                         : "Calibration: auto on arms-forward pose (inferred joints)";
@@ -3543,7 +3587,7 @@ public partial class Form1 : Form
             }
 
 #if !DEMO_PLACEHOLDER
-            if (_skeletonOverlay)
+            if (_skeletonOverlay && IsCameraViewVisible())
                 DrawSkeleton(snapshot, faceSnapshot);
 #endif
 
@@ -3722,7 +3766,9 @@ public partial class Form1 : Form
         /// </summary>
         private void ClearSkeletonViews()
         {
-            if (lblShoulderReadout != null)
+            if (_readoutTable != null)
+                _readoutTable.SetMessage("Waiting for the Kinect...");
+            else if (lblShoulderReadout != null)
                 lblShoulderReadout.Text = "Waiting for the Kinect...";
             if (vizViewJoint != null)
             {
@@ -3731,6 +3777,34 @@ public partial class Form1 : Form
                 vizViewJoint.SetJointAngles(null, null);
                 vizViewJoint.SetDepthCloud(null);
             }
+        }
+
+        /// <summary>
+        /// True only while the Joint tab's camera box is actually on screen. The
+        /// colour pipeline (frame copy, clone, overlay draw, 1080p flip) is
+        /// expensive and used to run on the UI thread through the Kinect
+        /// callbacks, so it is skipped when nothing is showing it.
+        /// </summary>
+        private bool IsCameraViewVisible()
+        {
+            return _cameraViewOnScreen;
+        }
+
+        /// <summary>True while the 3D view is on screen; the depth cloud is display-only.</summary>
+        private bool IsDepthViewVisible()
+        {
+            return _depthViewOnScreen;
+        }
+
+        /// <summary>
+        /// Refreshes the two cross-thread visibility flags. Called on the UI
+        /// thread so the Kinect worker callbacks never touch a Control.
+        /// </summary>
+        private void UpdateViewVisibilityFlags()
+        {
+            _cameraViewOnScreen = _showCamera &&
+                                  imageBox2 != null && imageBox2.Visible;
+            _depthViewOnScreen = vizViewJoint != null && vizViewJoint.Visible;
         }
 
         private void DrawSkeleton(MainJoints s, FaceSnapshot face)
@@ -4027,15 +4101,14 @@ public partial class Form1 : Form
         /// </summary>
         private void UpdateShoulderReadout(MainJoints s, float[] angles, ChannelState[] states)
         {
-            if (lblShoulderReadout == null)
+            if (_readoutTable == null && lblShoulderReadout == null)
                 return;
 
-            StringBuilder sb = new StringBuilder();
-            sb.AppendLine("INTEGRATED RIG   channels 0-18");
-            sb.AppendLine();
+            List<ReadoutRow> rows = new List<ReadoutRow>();
+            rows.Add(ReadoutRow.Title("INTEGRATED RIG   channels 0-18"));
 
             if (_profile.Includes(DemoJoint.Neck))
-                AppendPartReadout(sb, "NECK",
+                AppendPartRows(rows, "NECK",
                     new int[]
                     {
                         (int)ServoIndex.NeckYaw, (int)ServoIndex.NeckLowerRight,
@@ -4046,7 +4119,7 @@ public partial class Form1 : Form
                     angles, states);
 
             if (_profile.Includes(DemoJoint.RightShoulder))
-                AppendPartReadout(sb, "R SHOULDER",
+                AppendPartRows(rows, "R SHOULDER",
                     new int[]
                     {
                         (int)ServoIndex.RShoulderPitch, (int)ServoIndex.RShoulderYaw,
@@ -4055,7 +4128,7 @@ public partial class Form1 : Form
                     new string[] { "P", "Y", "R" }, angles, states);
 
             if (_profile.Includes(DemoJoint.LeftShoulder))
-                AppendPartReadout(sb, "L SHOULDER",
+                AppendPartRows(rows, "L SHOULDER",
                     new int[]
                     {
                         (int)ServoIndex.LShoulderPitch, (int)ServoIndex.LShoulderYaw,
@@ -4064,62 +4137,59 @@ public partial class Form1 : Form
                     new string[] { "P", "Y", "R" }, angles, states);
 
             if (_profile.Includes(DemoJoint.RightElbow))
-                AppendPartReadout(sb, "R ELBOW",
+                AppendPartRows(rows, "R ELBOW",
                     new int[] { (int)ServoIndex.RElbowPitch, (int)ServoIndex.RElbowRoll },
                     new string[] { "P", "R" }, angles, states);
 
             if (_profile.Includes(DemoJoint.LeftElbow))
-                AppendPartReadout(sb, "L ELBOW",
+                AppendPartRows(rows, "L ELBOW",
                     new int[] { (int)ServoIndex.LElbowPitch, (int)ServoIndex.LElbowRoll },
                     new string[] { "P", "R" }, angles, states);
 
             if (_profile.Includes(DemoJoint.RightWrist))
-                AppendPartReadout(sb, "R WRIST",
+                AppendPartRows(rows, "R WRIST",
                     new int[] { (int)ServoIndex.RWristPitch, (int)ServoIndex.RWristYaw },
                     new string[] { "P", "Y" }, angles, states);
 
             if (_profile.Includes(DemoJoint.LeftWrist))
-                AppendPartReadout(sb, "L WRIST",
+                AppendPartRows(rows, "L WRIST",
                     new int[] { (int)ServoIndex.LWristPitch, (int)ServoIndex.LWristYaw },
                     new string[] { "P", "Y" }, angles, states);
 
-            sb.AppendLine();
-            sb.AppendLine("CALIBRATION");
-            sb.Append("  ").AppendLine(_ik.CalibrationSummary);
-            sb.AppendLine();
-            sb.AppendLine("BODY VALUES (camera space, metres)");
-            AppendBodyValue(sb, "SpineShoulder", s.SpineShoulder, s.SpineValid);
-            AppendBodyValue(sb, "SpineMid", s.SpineMid, s.SpineMidValid);
+            rows.Add(ReadoutRow.Section("CALIBRATION"));
+            rows.Add(ReadoutRow.Note(_ik.CalibrationSummary));
+            rows.Add(ReadoutRow.Section("BODY VALUES (camera space, metres)"));
+            rows.Add(ReadoutRow.BodyHeader());
+
+            AppendBodyRow(rows, "SpineShoulder", s.SpineShoulder, s.SpineValid);
+            AppendBodyRow(rows, "SpineMid", s.SpineMid, s.SpineMidValid);
             if (_profile.Includes(DemoJoint.LeftShoulder))
             {
-                AppendBodyValue(sb, "ShoulderL", s.ShoulderL, s.ShoulderLValid);
-                AppendBodyValue(sb, "ElbowL", s.ElbowL, s.ElbowLValid);
-                AppendBodyValue(sb, "WristL", s.WristL, s.WristLValid);
+                AppendBodyRow(rows, "ShoulderL", s.ShoulderL, s.ShoulderLValid);
+                AppendBodyRow(rows, "ElbowL", s.ElbowL, s.ElbowLValid);
+                AppendBodyRow(rows, "WristL", s.WristL, s.WristLValid);
             }
             if (_profile.Includes(DemoJoint.RightShoulder))
             {
-                AppendBodyValue(sb, "ShoulderR", s.ShoulderR, s.ShoulderRValid);
-                AppendBodyValue(sb, "ElbowR", s.ElbowR, s.ElbowRValid);
-                AppendBodyValue(sb, "WristR", s.WristR, s.WristRValid);
+                AppendBodyRow(rows, "ShoulderR", s.ShoulderR, s.ShoulderRValid);
+                AppendBodyRow(rows, "ElbowR", s.ElbowR, s.ElbowRValid);
+                AppendBodyRow(rows, "WristR", s.WristR, s.WristRValid);
             }
 
-            lblShoulderReadout.Text = sb.ToString();
+            if (_readoutTable != null)
+                _readoutTable.SetRows(rows);
+            else if (lblShoulderReadout != null)
+                lblShoulderReadout.Text = "Readout table unavailable";
         }
 
-        /// <summary>
-        /// One part, two lines: the joint angles the part solved, then the servo
-        /// degrees the configured remap and travel would send. Both use the same
-        /// channel state, so a held channel is a dash in both.
-        /// </summary>
-        private static void AppendPartReadout(StringBuilder sb, string label,
-                                              int[] channels, string[] dofs,
-                                              float[] angles, ChannelState[] states)
+        private static void AppendPartRows(List<ReadoutRow> rows, string label,
+                                           int[] channels, string[] dofs,
+                                           float[] angles, ChannelState[] states)
         {
-            StringBuilder joints = new StringBuilder();
-            StringBuilder servos = new StringBuilder();
-            joints.Append(label.PadRight(12));
-            servos.Append(new string(' ', 12)).Append("servo ");
+            rows.Add(ReadoutRow.PartHeader(label, dofs));
 
+            string[] joint = new string[channels.Length];
+            string[] servo = new string[channels.Length];
             for (int i = 0; i < channels.Length; i++)
             {
                 int channel = channels[i];
@@ -4128,31 +4198,32 @@ public partial class Form1 : Form
                               states[channel] == ChannelState.Solved;
                 float angle = angles != null && channel < angles.Length ? angles[channel] : 0f;
 
-                string joint = solved ? ((int)Math.Round(angle)).ToString(CultureInfo.InvariantCulture) : "--";
-                string servo = solved
+                joint[i] = solved
+                    ? ((int)Math.Round(angle)).ToString(CultureInfo.InvariantCulture)
+                    : "--";
+                servo[i] = solved
                     ? ((int)Math.Round(RobotConfig.ToServo(RobotConfig.Servos[channel], angle)))
                         .ToString(CultureInfo.InvariantCulture)
                     : "--";
-
-                joints.Append((dofs[i] + " " + joint).PadRight(11));
-                servos.Append(servo.PadRight(7));
             }
 
-            sb.AppendLine(joints.ToString());
-            sb.AppendLine(servos.ToString());
+            rows.Add(ReadoutRow.PartValues(ReadoutRowKind.Joint, joint));
+            rows.Add(ReadoutRow.PartValues(ReadoutRowKind.Servo, servo));
         }
 
-        private static void AppendBodyValue(StringBuilder sb, string label, Vector3 point, bool valid)
+        private static void AppendBodyRow(List<ReadoutRow> rows, string label,
+                                          Vector3 point, bool valid)
         {
-            sb.Append(label.PadRight(15));
             if (!valid)
             {
-                sb.AppendLine("--");
+                rows.Add(ReadoutRow.Body(label, "--", "--", "--"));
                 return;
             }
-            sb.Append(point.X.ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture)).Append("  ");
-            sb.Append(point.Y.ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture)).Append("  ");
-            sb.AppendLine(point.Z.ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture));
+
+            rows.Add(ReadoutRow.Body(label,
+                point.X.ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture),
+                point.Y.ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture),
+                point.Z.ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture)));
         }
 
         private static string Fmt(float value)
@@ -4392,6 +4463,10 @@ public partial class Form1 : Form
 
         private void SendTimer_Tick(object sender, EventArgs e)
         {
+            // 40 ms is fast enough that the camera/depth worker callbacks stop
+            // doing display work as soon as the operator leaves the Joint tab.
+            UpdateViewVisibilityFlags();
+
             // A link that dies on the writer thread must reach the history, not
             // only the status label: the terminal is the audit trail.
             EchoSerialFailure();
@@ -4499,6 +4574,11 @@ public partial class Form1 : Form
 
         private float[] BuildOutputAngles()
         {
+            return BuildOutputAngles(true);
+        }
+
+        private float[] BuildOutputAngles(bool applyDeadband)
+        {
             int count = RobotConfig.ServoCount;
             float[] raw = new float[count];
             float[] extra = new float[count];
@@ -4587,12 +4667,12 @@ public partial class Form1 : Form
                 // Deadband against the last *command*, not the previous frame:
                 // slow drift still accumulates and is followed, but per-frame
                 // jitter smaller than the deadband is ignored.
-                if (c.DeadbandDeg > 0f && _hasCommanded[i] &&
+                if (applyDeadband && c.DeadbandDeg > 0f && _hasCommanded[i] &&
                     Math.Abs(target - _lastCommanded[i]) < c.DeadbandDeg)
                 {
                     target = _lastCommanded[i];
                 }
-                else
+                else if (applyDeadband)
                 {
                     _lastCommanded[i] = target;
                     _hasCommanded[i] = true;
@@ -4600,6 +4680,7 @@ public partial class Form1 : Form
 
                 output[i] = target;
             }
+
             int now = Environment.TickCount;
             foreach (int i in _profile.ActiveServoIndices)
             {
@@ -5044,6 +5125,404 @@ public partial class Form1 : Form
             SyncMcuState();
         }
 
+        /// <summary>
+        /// Adds the neck-only zero beside Calibrate and E-STOP. It is created
+        /// here rather than in the designer so the existing layout is untouched.
+        /// </summary>
+        private void CreateZeroNeckButton()
+        {
+            if (groupBoxOutput == null || _btnZeroNeck != null)
+                return;
+
+            // Four equal buttons in the top row. The old row ended at Apply
+            // Servo Config; Zero Neck used to sit underneath it at x=320.
+            btnCalibrate.Location = new Point(20, 84);
+            btnCalibrate.Size = new Size(125, 32);
+            btnEstop.Location = new Point(153, 84);
+            btnEstop.Size = new Size(125, 32);
+            btnApplyConfig.Location = new Point(286, 84);
+            btnApplyConfig.Size = new Size(125, 32);
+            btnApplyConfig.Font = new Font("Segoe UI", 9.0F);
+
+            Button button = new Button();
+            button.Name = "btnZeroNeck";
+            button.Text = "Zero Neck";
+            button.Location = new Point(419, 84);
+            button.Size = new Size(125, 32);
+            button.Margin = new Padding(2);
+            button.FlatStyle = FlatStyle.Flat;
+            button.Font = new Font("Segoe UI", 9.5F);
+            button.BackColor = Color.FromArgb(45, 45, 48);
+            button.ForeColor = Color.FromArgb(241, 241, 241);
+            button.FlatAppearance.BorderColor = Color.FromArgb(63, 63, 70);
+            button.UseVisualStyleBackColor = false;
+            button.Click += btnZeroNeck_Click;
+            groupBoxOutput.Controls.Add(button);
+            button.BringToFront();
+            _btnZeroNeck = button;
+        }
+
+        /// <summary>
+        /// Replaces the plain readout label with the drawn table. The label is
+        /// kept in the designer but hidden, so the existing layout is untouched.
+        /// </summary>
+        private void CreateReadoutTable()
+        {
+            if (groupBoxShoulderReadout == null || _readoutTable != null)
+                return;
+
+            _readoutTable = new ReadoutTable();
+            _readoutTable.Dock = DockStyle.Fill;
+            groupBoxShoulderReadout.Controls.Add(_readoutTable);
+            _readoutTable.BringToFront();
+
+            if (lblShoulderReadout != null)
+                lblShoulderReadout.Visible = false;
+        }
+
+        /// <summary>
+        /// Named calibration library, below Output &amp; Conditioning in the same
+        /// left scroll. It stores the pose and every part's zero, so Apply does
+        /// not ask for the pose again.
+        /// </summary>
+        private void CreateCalibrationLibrary()
+        {
+            if (servoLeftScroll == null || _groupCalibration != null)
+                return;
+
+            int top = groupBoxOutput != null ? groupBoxOutput.Bottom + 20 : 710;
+
+            _groupCalibration = new GroupBox();
+            _groupCalibration.Text = "Calibration Library";
+            _groupCalibration.Location = new Point(20, top);
+            _groupCalibration.Size = new Size(565, 240);
+            _groupCalibration.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _groupCalibration.BackColor = Color.FromArgb(45, 45, 48);
+            _groupCalibration.ForeColor = Color.FromArgb(160, 160, 160);
+            _groupCalibration.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+
+            Label nameLabel = new Label();
+            nameLabel.Text = "Calibration name";
+            nameLabel.AutoSize = true;
+            nameLabel.Location = new Point(20, 32);
+            nameLabel.ForeColor = Color.FromArgb(241, 241, 241);
+            nameLabel.Font = new Font("Segoe UI", 9.5F);
+            _groupCalibration.Controls.Add(nameLabel);
+
+            _txtCalibName = new TextBox();
+            _txtCalibName.Location = new Point(165, 29);
+            _txtCalibName.Size = new Size(175, 24);
+            _txtCalibName.Font = new Font("Segoe UI", 9.5F);
+            _groupCalibration.Controls.Add(_txtCalibName);
+
+            Button saveAs = new Button();
+            saveAs.Text = "Save As";
+            saveAs.Location = new Point(350, 27);
+            saveAs.Size = new Size(100, 28);
+            StyleCalibrationButton(saveAs);
+            saveAs.Click += btnCalibSaveAs_Click;
+            _groupCalibration.Controls.Add(saveAs);
+
+            _lstCalibFiles = new ListBox();
+            _lstCalibFiles.Location = new Point(20, 68);
+            _lstCalibFiles.Size = new Size(300, 130);
+            _lstCalibFiles.IntegralHeight = false;
+            _lstCalibFiles.Font = new Font("Consolas", 10F);
+            _lstCalibFiles.BackColor = Color.FromArgb(30, 30, 30);
+            _lstCalibFiles.ForeColor = Color.FromArgb(241, 241, 241);
+            _lstCalibFiles.BorderStyle = BorderStyle.FixedSingle;
+            _lstCalibFiles.SelectedIndexChanged += delegate
+            {
+                string selected = _lstCalibFiles.SelectedItem as string;
+                if (!string.IsNullOrEmpty(selected))
+                    _txtCalibName.Text = selected;
+            };
+            _groupCalibration.Controls.Add(_lstCalibFiles);
+
+            Button apply = new Button();
+            apply.Text = "Apply Selected";
+            apply.Location = new Point(335, 68);
+            apply.Size = new Size(180, 30);
+            StyleCalibrationButton(apply);
+            apply.Click += btnCalibApply_Click;
+            _groupCalibration.Controls.Add(apply);
+
+            Button delete = new Button();
+            delete.Text = "Delete";
+            delete.Location = new Point(335, 106);
+            delete.Size = new Size(180, 30);
+            StyleCalibrationButton(delete);
+            delete.Click += btnCalibDelete_Click;
+            _groupCalibration.Controls.Add(delete);
+
+            _lblCalibStatus = new Label();
+            _lblCalibStatus.Location = new Point(20, 205);
+            _lblCalibStatus.Size = new Size(520, 22);
+            _lblCalibStatus.Text = "No saved calibrations yet";
+            _lblCalibStatus.ForeColor = Color.FromArgb(160, 200, 160);
+            _lblCalibStatus.Font = new Font("Segoe UI", 9.5F);
+            _groupCalibration.Controls.Add(_lblCalibStatus);
+
+            servoLeftScroll.Controls.Add(_groupCalibration);
+            servoLeftScroll.AutoScrollMinSize = new Size(0, top + 270);
+
+            RefreshCalibrationList(null);
+        }
+
+        private static void StyleCalibrationButton(Button button)
+        {
+            button.FlatStyle = FlatStyle.Flat;
+            button.Font = new Font("Segoe UI", 9.5F);
+            button.BackColor = Color.FromArgb(45, 45, 48);
+            button.ForeColor = Color.FromArgb(241, 241, 241);
+            button.FlatAppearance.BorderColor = Color.FromArgb(63, 63, 70);
+            button.UseVisualStyleBackColor = false;
+        }
+
+        private void RefreshCalibrationList(string select)
+        {
+            if (_lstCalibFiles == null)
+                return;
+
+            string[] names = CalibrationStore.ListNames();
+            _lstCalibFiles.BeginUpdate();
+            _lstCalibFiles.Items.Clear();
+            for (int i = 0; i < names.Length; i++)
+                _lstCalibFiles.Items.Add(names[i]);
+            _lstCalibFiles.EndUpdate();
+
+            if (!string.IsNullOrEmpty(select))
+            {
+                int index = _lstCalibFiles.Items.IndexOf(select);
+                if (index >= 0)
+                {
+                    _lstCalibFiles.SelectedIndex = index;
+                    _txtCalibName.Text = select;
+                }
+            }
+
+            if (_lblCalibStatus != null)
+            {
+                _lblCalibStatus.Text = names.Length == 0
+                    ? "No saved calibrations yet"
+                    : names.Length + " saved calibration(s)";
+            }
+        }
+
+        private void SetCalibrationLibraryStatus(string text)
+        {
+            if (_lblCalibStatus != null)
+                _lblCalibStatus.Text = text;
+        }
+
+        private string SelectedCalibrationName()
+        {
+            string selected = _lstCalibFiles != null
+                ? _lstCalibFiles.SelectedItem as string
+                : null;
+            if (!string.IsNullOrEmpty(selected))
+                return selected;
+            return _txtCalibName != null ? _txtCalibName.Text.Trim() : string.Empty;
+        }
+
+        private void btnCalibSaveAs_Click(object sender, EventArgs e)
+        {
+            string name = _txtCalibName.Text.Trim();
+            if (name.Length == 0)
+            {
+                SetCalibrationLibraryStatus("Enter a calibration name first");
+                return;
+            }
+
+            CalibrationRecord record;
+            lock (_ikLock)
+                record = _ik.CaptureCalibration();
+
+            if (record == null)
+            {
+                SetCalibrationLibraryStatus("Calibrate first, then save");
+                return;
+            }
+
+            record.Name = name;
+            record.SavedAt = DateTime.Now.ToString("o");
+            if (!CalibrationStore.Save(name, record))
+            {
+                SetCalibrationLibraryStatus("Could not save the calibration");
+                return;
+            }
+
+            _activeCalibrationName = CalibrationStore.SanitizeName(name);
+            AppStore.WriteSection("calibrationLast",
+                new LastCalibrationRecord { Name = _activeCalibrationName });
+            AppStore.WriteSection("calibrationLastRecord", record);
+            RefreshCalibrationList(_activeCalibrationName);
+            SetCalibrationLibraryStatus("Saved '" + name + "'");
+            SetCalibrationStatus("Calibration: saved '" + name + "' | " +
+                                 _ik.CalibrationSummary);
+        }
+
+        private void btnCalibApply_Click(object sender, EventArgs e)
+        {
+            string name = SelectedCalibrationName();
+            if (name.Length == 0)
+            {
+                SetCalibrationLibraryStatus("Select a calibration first");
+                return;
+            }
+
+            CalibrationRecord record = CalibrationStore.Load(name);
+            if (record == null)
+            {
+                SetCalibrationLibraryStatus("Could not read '" + name + "'");
+                return;
+            }
+
+            bool applied;
+            lock (_ikLock)
+                applied = _ik.RestoreCalibration(record);
+
+            if (!applied)
+            {
+                SetCalibrationLibraryStatus("Calibration '" + name + "' is empty");
+                return;
+            }
+
+            _activeCalibrationName = CalibrationStore.SanitizeName(name);
+            AppStore.WriteSection("calibrationLast",
+                new LastCalibrationRecord { Name = _activeCalibrationName });
+            AppStore.WriteSection("calibrationLastRecord", record);
+            RefreshCalibrationList(_activeCalibrationName);
+            SetCalibrationLibraryStatus("Applied '" + name + "'");
+            SetCalibrationStatus("Calibration: applied '" + name + "' | " +
+                                 _ik.CalibrationSummary);
+        }
+
+        private void btnCalibDelete_Click(object sender, EventArgs e)
+        {
+            string name = SelectedCalibrationName();
+            if (name.Length == 0)
+            {
+                SetCalibrationLibraryStatus("Select a calibration first");
+                return;
+            }
+
+            DialogResult answer = MessageBox.Show(
+                "Delete the saved calibration '" + name + "'?",
+                "Calibration Library", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (answer != DialogResult.Yes)
+                return;
+
+            if (!CalibrationStore.Delete(name))
+            {
+                SetCalibrationLibraryStatus("Could not delete '" + name + "'");
+                return;
+            }
+
+            if (string.Equals(CalibrationStore.SanitizeName(name),
+                              _activeCalibrationName, StringComparison.OrdinalIgnoreCase))
+            {
+                _activeCalibrationName = string.Empty;
+                AppStore.WriteSection("calibrationLast", new LastCalibrationRecord());
+            }
+
+            RefreshCalibrationList(null);
+            SetCalibrationLibraryStatus("Deleted '" + name + "'");
+        }
+
+        /// <summary>
+        /// Saves the current state as the restart fallback. A fresh calibration
+        /// or neck zero clears the named selection, so the next launch restores
+        /// this state instead of a stale named file.
+        /// </summary>
+        private void SaveActiveCalibrationState()
+        {
+            CalibrationRecord record;
+            lock (_ikLock)
+                record = _ik.CaptureCalibration();
+
+            if (record == null)
+                return;
+
+            record.Name = _activeCalibrationName;
+            record.SavedAt = DateTime.Now.ToString("o");
+            AppStore.WriteSection("calibrationLastRecord", record);
+        }
+
+        private void ClearNamedCalibrationSelection()
+        {
+            _activeCalibrationName = string.Empty;
+            AppStore.WriteSection("calibrationLast", new LastCalibrationRecord());
+        }
+
+        /// <summary>
+        /// Startup restore: the last applied named calibration wins; otherwise
+        /// the last auto-saved state is used. Missing files are ignored.
+        /// </summary>
+        private void RestoreLastCalibration()
+        {
+            string name = null;
+            LastCalibrationRecord last =
+                AppStore.ReadSection<LastCalibrationRecord>("calibrationLast");
+            if (last != null && !string.IsNullOrEmpty(last.Name))
+                name = last.Name;
+
+            CalibrationRecord record = null;
+            if (!string.IsNullOrEmpty(name))
+                record = CalibrationStore.Load(name);
+
+            if (record == null)
+                record = AppStore.ReadSection<CalibrationRecord>("calibrationLastRecord");
+
+            if (record == null)
+            {
+                RefreshCalibrationList(null);
+                return;
+            }
+
+            bool applied;
+            lock (_ikLock)
+                applied = _ik.RestoreCalibration(record);
+
+            if (applied)
+            {
+                _activeCalibrationName = string.IsNullOrEmpty(name)
+                    ? string.Empty
+                    : CalibrationStore.SanitizeName(name);
+                SetCalibrationStatus("Calibration: restored " +
+                    (string.IsNullOrEmpty(_activeCalibrationName)
+                        ? "last state"
+                        : "'" + name + "'") +
+                    " | " + _ik.CalibrationSummary);
+            }
+
+            RefreshCalibrationList(name);
+        }
+
+        private void btnZeroNeck_Click(object sender, EventArgs e)
+        {
+            MainJoints pose = _latestSnapshot;
+            if (pose == null || !pose.FaceOrientationValid)
+            {
+                SetCalibrationStatus("Neck zero: face the Kinect first");
+                return;
+            }
+
+            bool zeroed;
+            lock (_ikLock)
+                zeroed = _ik.ZeroNeck(pose);
+
+            if (zeroed)
+            {
+                SaveActiveCalibrationState();
+                ClearNamedCalibrationSelection();
+            }
+
+            SetCalibrationStatus(zeroed
+                ? "Neck zero: captured facing the Kinect | " + _ik.CalibrationSummary
+                : "Neck zero: face the Kinect, then press Zero Neck");
+        }
+
         private void btnCalibrate_Click(object sender, EventArgs e)
         {
             int now = Environment.TickCount;
@@ -5077,6 +5556,9 @@ public partial class Form1 : Form
 
             lock (_ikLock)
                 _ik.Calibrate(pose);
+
+            SaveActiveCalibrationState();
+            ClearNamedCalibrationSelection();
 
             string note = fromCache
                 ? string.Format(" (arms-forward pose {0:0.0}s ago)", (now - _lastTposeTick) / 1000f)
@@ -5627,6 +6109,7 @@ public partial class Form1 : Form
             }
 
             SetTrackingStatus("Tracking: settings applied");
+            UpdateViewVisibilityFlags();
         }
 
         /// <summary>

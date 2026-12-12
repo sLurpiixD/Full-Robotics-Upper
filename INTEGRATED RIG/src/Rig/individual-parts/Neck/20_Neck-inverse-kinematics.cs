@@ -25,8 +25,18 @@ namespace robotics_control
     {
         private const float Centre = 90f;
 
+        // The neck neutral is only captured with the head facing the sensor. The
+        // app often starts while the operator is looking at the monitor; latching
+        // there made the forward pose read about 60 degrees away and parked the
+        // yaw servo at 150. Five consecutive forward frames are required.
+        private const int ForwardFramesNeeded = 5;
+        private const float ForwardYawToleranceDeg = 30f;
+        private const float ForwardPitchToleranceDeg = 30f;
+        private const float ForwardRollToleranceDeg = 35f;
+
         private bool _needNeutral = true;
         private Quaternion _neutral = Quaternion.Identity;
+        private int _forwardFrames;
 
         // Guard state: the last good angles and the run of rejected frames.
         private bool _hasGood;
@@ -67,6 +77,7 @@ namespace robotics_control
             _hasGood = false;
             _hasFiltered = false;
             _badFrames = 0;
+            _forwardFrames = 0;
 
             if (s != null && s.FaceOrientationValid)
             {
@@ -74,9 +85,13 @@ namespace robotics_control
                 Quaternion face = new Quaternion(q.X, q.Y, q.Z, q.W);
                 if (face.LengthSquared() >= 0.25f)
                 {
-                    _neutral = Quaternion.Normalize(face);
-                    _needNeutral = false;
-                    return true;
+                    face = Quaternion.Normalize(face);
+                    if (IsForwardFacing(face))
+                    {
+                        _neutral = face;
+                        _needNeutral = false;
+                        return true;
+                    }
                 }
             }
 
@@ -91,6 +106,28 @@ namespace robotics_control
             _hasGood = false;
             _hasFiltered = false;
             _badFrames = 0;
+            _forwardFrames = 0;
+            _yaw = _pitch = _roll = 0f;
+            _channels = new float[5];
+        }
+
+        public bool TryCaptureNeutral(out Quaternion neutral)
+        {
+            neutral = _neutral;
+            return !_needNeutral;
+        }
+
+        public void RestoreNeutral(Quaternion neutral)
+        {
+            if (neutral.LengthSquared() < 1e-6f)
+                return;
+
+            _neutral = Quaternion.Normalize(neutral);
+            _needNeutral = false;
+            _hasGood = false;
+            _hasFiltered = false;
+            _badFrames = 0;
+            _forwardFrames = 0;
             _yaw = _pitch = _roll = 0f;
             _channels = new float[5];
         }
@@ -113,8 +150,23 @@ namespace robotics_control
 
             if (_needNeutral)
             {
+                // Wait for the head to actually face the sensor before taking
+                // the neutral. A start-up pose looking at the monitor would
+                // otherwise become the zero and the forward pose would read
+                // about 60 degrees away (yaw servo 150).
+                if (!IsForwardFacing(face))
+                {
+                    _forwardFrames = 0;
+                    return false;
+                }
+
+                _forwardFrames++;
+                if (_forwardFrames < ForwardFramesNeeded)
+                    return false;
+
                 _neutral = face;
                 _needNeutral = false;
+                _forwardFrames = 0;
             }
 
             Quaternion relative = Quaternion.Normalize(
@@ -122,21 +174,11 @@ namespace robotics_control
             if (relative.W < 0f)
                 relative = new Quaternion(-relative.X, -relative.Y, -relative.Z, -relative.W);
 
-            double w = relative.W;
-            double x = relative.X;
-            double y = relative.Y;
-            double z = relative.Z;
-
-            double pitch = Math.Atan2(
-                2.0 * ((y * z) + (w * x)),
-                (w * w) - (x * x) - (y * y) + (z * z)) * 180.0 / Math.PI;
-            double yaw = Math.Asin(ClampDouble(
-                2.0 * ((w * y) - (x * z)), -1.0, 1.0)) * 180.0 / Math.PI;
-            double roll = Math.Atan2(
-                2.0 * ((x * y) + (w * z)),
-                (w * w) - (x * x) + (y * y) - (z * z)) * 180.0 / Math.PI;
-
-            pitch = -pitch;
+            float faceYaw, facePitch, faceRoll;
+            FaceAngles(relative, out faceYaw, out facePitch, out faceRoll);
+            double yaw = faceYaw;
+            double pitch = facePitch;
+            double roll = faceRoll;
 
             // ---- guard: do not follow broken data -------------------------
             float pitchTrust = MathParameters.NeckPitchTrustDeg;
@@ -303,6 +345,44 @@ namespace robotics_control
                           (MathParameters.NeckFilterAlphaFast -
                            MathParameters.NeckFilterAlphaStill) * t;
             return alpha * next + (1f - alpha) * previous;
+        }
+
+        /// <summary>
+        /// Head yaw, pitch and roll from a face quaternion. The same reduction is
+        /// used for the neutral-relative angles and for the forward-facing test,
+        /// so the two cannot disagree about what "facing the Kinect" means.
+        /// </summary>
+        public static void FaceAngles(Quaternion q, out float yaw, out float pitch,
+                                      out float roll)
+        {
+            q = Quaternion.Normalize(q);
+            double w = q.W;
+            double x = q.X;
+            double y = q.Y;
+            double z = q.Z;
+
+            double p = Math.Atan2(
+                2.0 * ((y * z) + (w * x)),
+                (w * w) - (x * x) - (y * y) + (z * z)) * 180.0 / Math.PI;
+            double ya = Math.Asin(ClampDouble(
+                2.0 * ((w * y) - (x * z)), -1.0, 1.0)) * 180.0 / Math.PI;
+            double r = Math.Atan2(
+                2.0 * ((x * y) + (w * z)),
+                (w * w) - (x * x) + (y * y) - (z * z)) * 180.0 / Math.PI;
+
+            pitch = (float)(-p);
+            yaw = (float)ya;
+            roll = (float)r;
+        }
+
+        /// <summary>True when the face is roughly square to the sensor.</summary>
+        public static bool IsForwardFacing(Quaternion face)
+        {
+            float yaw, pitch, roll;
+            FaceAngles(face, out yaw, out pitch, out roll);
+            return Math.Abs(yaw) <= ForwardYawToleranceDeg &&
+                   Math.Abs(pitch) <= ForwardPitchToleranceDeg &&
+                   Math.Abs(roll) <= ForwardRollToleranceDeg;
         }
 
         private static float ClampFloat(float value, float min, float max)

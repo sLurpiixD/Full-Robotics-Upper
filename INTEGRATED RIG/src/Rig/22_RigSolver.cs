@@ -1,6 +1,8 @@
 // System: S5 Arm Geometry & IK - integrated rig.
 using System;
+using System.IO;
 using System.Numerics;
+using System.Xml.Serialization;
 
 namespace robotics_control
 {
@@ -63,6 +65,148 @@ namespace robotics_control
 
         /// <summary>True when the neck produced a usable set this frame.</summary>
         public bool NeckOk;
+    }
+
+    /// <summary>
+    /// One saved calibration: the neutral pose and every part's zero. Stored as
+    /// a named file so an operator can pick a pose from the Calibration Library.
+    /// </summary>
+    public sealed class CalibrationRecord
+    {
+        public int Version = 1;
+        public string Name = string.Empty;
+        public string SavedAt = string.Empty;
+        public bool Calibrated;
+        public bool Provisional;
+        public float[] Pose;
+        public bool[] PoseValid;
+        public float[] RollReference;
+        public float ElbowLeftNeutral;
+        public bool ElbowLeftValid;
+        public float ElbowRightNeutral;
+        public bool ElbowRightValid;
+        public float WristLeftOffsetA;
+        public float WristLeftOffsetB;
+        public float WristLeftForearm;
+        public float WristLeftPalm;
+        public float WristLeftTip;
+        public bool WristLeftValid;
+        public float WristRightOffsetA;
+        public float WristRightOffsetB;
+        public float WristRightForearm;
+        public float WristRightPalm;
+        public float WristRightTip;
+        public bool WristRightValid;
+        public float NeckX;
+        public float NeckY;
+        public float NeckZ;
+        public float NeckW = 1f;
+        public bool NeckValid;
+    }
+
+    /// <summary>The name of the calibration restored on the next launch.</summary>
+    public sealed class LastCalibrationRecord
+    {
+        public string Name = string.Empty;
+    }
+
+    /// <summary>Named calibration files, one XML per name.</summary>
+    internal static class CalibrationStore
+    {
+        public static string Folder
+        {
+            get { return Path.Combine(AppPaths.DataFolder, "calibrations"); }
+        }
+
+        public static string[] ListNames()
+        {
+            try
+            {
+                if (!Directory.Exists(Folder))
+                    return new string[0];
+
+                string[] files = Directory.GetFiles(Folder, "*.xml");
+                string[] names = new string[files.Length];
+                for (int i = 0; i < files.Length; i++)
+                    names[i] = Path.GetFileNameWithoutExtension(files[i]);
+
+                Array.Sort(names, StringComparer.OrdinalIgnoreCase);
+                return names;
+            }
+            catch (Exception)
+            {
+                return new string[0];
+            }
+        }
+
+        public static string SanitizeName(string name)
+        {
+            string text = (name ?? string.Empty).Trim();
+            char[] invalid = Path.GetInvalidFileNameChars();
+            for (int i = 0; i < invalid.Length; i++)
+                text = text.Replace(invalid[i], '_');
+
+            text = text.Trim();
+            return text.Length == 0 ? "calibration" : text;
+        }
+
+        public static string FileFor(string name)
+        {
+            return Path.Combine(Folder, SanitizeName(name) + ".xml");
+        }
+
+        public static bool Save(string name, CalibrationRecord record)
+        {
+            if (record == null)
+                return false;
+
+            try
+            {
+                Directory.CreateDirectory(Folder);
+                XmlSerializer serializer = new XmlSerializer(typeof(CalibrationRecord));
+                using (FileStream stream = File.Create(FileFor(name)))
+                    serializer.Serialize(stream, record);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        public static CalibrationRecord Load(string name)
+        {
+            try
+            {
+                string path = FileFor(name);
+                if (!File.Exists(path))
+                    return null;
+
+                XmlSerializer serializer = new XmlSerializer(typeof(CalibrationRecord));
+                using (FileStream stream = File.OpenRead(path))
+                    return serializer.Deserialize(stream) as CalibrationRecord;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        public static bool Delete(string name)
+        {
+            try
+            {
+                string path = FileFor(name);
+                if (!File.Exists(path))
+                    return false;
+                File.Delete(path);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
     }
 
     /// <summary>
@@ -137,9 +281,212 @@ namespace robotics_control
             get { return _wristL.LastStatus; }
         }
 
+        /// <summary>Which source produced the last left/right elbow roll.</summary>
+        public string RightElbowRollSource
+        {
+            get { return _elbowR.LastRollSource; }
+        }
+
+        public string LeftElbowRollSource
+        {
+            get { return _elbowL.LastRollSource; }
+        }
+
         public bool NeckIsCalibrated
         {
             get { return _neck.IsCalibrated; }
+        }
+
+        /// <summary>
+        /// Captures the current face pose as the neck neutral, without touching
+        /// the arms. Returns false unless the face is valid and facing the
+        /// sensor, so a turned head cannot become the zero.
+        /// </summary>
+        public bool ZeroNeck(MainJoints s)
+        {
+            if (s == null)
+                return false;
+            return _neck.Calibrate(s);
+        }
+
+        /// <summary>
+        /// Captures the current calibration as a named-file record. Returns null
+        /// until an arms-forward reference exists.
+        /// </summary>
+        public CalibrationRecord CaptureCalibration()
+        {
+            if (_neutral == null)
+                return null;
+
+            CalibrationRecord record = new CalibrationRecord();
+            record.Calibrated = _calibrated;
+            record.Provisional = _provisional;
+
+            Vector3[] points = _neutral.ToArray();
+            record.Pose = new float[points.Length * 3];
+            for (int i = 0; i < points.Length; i++)
+            {
+                record.Pose[i * 3] = points[i].X;
+                record.Pose[i * 3 + 1] = points[i].Y;
+                record.Pose[i * 3 + 2] = points[i].Z;
+            }
+
+            bool[] valid = _neutral.ToValidityArray();
+            record.PoseValid = (bool[])valid.Clone();
+            record.RollReference = (float[])_rollReference.Clone();
+
+            float neutral;
+            record.ElbowLeftValid = _elbowL.TryCaptureRollNeutral(out neutral);
+            record.ElbowLeftNeutral = neutral;
+            record.ElbowRightValid = _elbowR.TryCaptureRollNeutral(out neutral);
+            record.ElbowRightNeutral = neutral;
+
+            float a, b, forearm, palm, tip;
+            record.WristLeftValid = _wristL.TryCaptureNeutral(
+                out a, out b, out forearm, out palm, out tip);
+            record.WristLeftOffsetA = a;
+            record.WristLeftOffsetB = b;
+            record.WristLeftForearm = forearm;
+            record.WristLeftPalm = palm;
+            record.WristLeftTip = tip;
+
+            record.WristRightValid = _wristR.TryCaptureNeutral(
+                out a, out b, out forearm, out palm, out tip);
+            record.WristRightOffsetA = a;
+            record.WristRightOffsetB = b;
+            record.WristRightForearm = forearm;
+            record.WristRightPalm = palm;
+            record.WristRightTip = tip;
+
+            Quaternion neck;
+            record.NeckValid = _neck.TryCaptureNeutral(out neck);
+            record.NeckX = neck.X;
+            record.NeckY = neck.Y;
+            record.NeckZ = neck.Z;
+            record.NeckW = neck.W;
+            return record;
+        }
+
+        /// <summary>
+        /// Applies a saved calibration without asking for the pose again. The
+        /// neutral pose rebuilds the arm frames; every part's own zero is
+        /// restored from the record, so the wrists and neck do not re-derive.
+        /// </summary>
+        public bool RestoreCalibration(CalibrationRecord record)
+        {
+            if (record == null)
+                return false;
+
+            bool applied = false;
+
+            if (record.Pose != null && record.Pose.Length >= 48)
+            {
+                MainJoints pose = PoseFromRecord(record);
+                _neutral = pose;
+                BuildReference(pose);
+
+                if (record.RollReference != null)
+                {
+                    for (int i = 0; i < _rollReference.Length; i++)
+                        _rollReference[i] = i < record.RollReference.Length
+                            ? record.RollReference[i]
+                            : 0f;
+                }
+
+                // A calibration the operator saved is the active one; do not
+                // let the auto-calibration overwrite it on the next frame.
+                _calibrated = true;
+                _provisional = record.Provisional;
+                applied = true;
+            }
+
+            if (record.ElbowLeftValid)
+            {
+                _elbowL.RestoreRollNeutral(record.ElbowLeftNeutral);
+                applied = true;
+            }
+            if (record.ElbowRightValid)
+            {
+                _elbowR.RestoreRollNeutral(record.ElbowRightNeutral);
+                applied = true;
+            }
+            if (record.WristLeftValid)
+            {
+                _wristL.RestoreNeutral(record.WristLeftOffsetA, record.WristLeftOffsetB,
+                    record.WristLeftForearm, record.WristLeftPalm, record.WristLeftTip);
+                applied = true;
+            }
+            if (record.WristRightValid)
+            {
+                _wristR.RestoreNeutral(record.WristRightOffsetA, record.WristRightOffsetB,
+                    record.WristRightForearm, record.WristRightPalm, record.WristRightTip);
+                applied = true;
+            }
+            if (record.NeckValid)
+            {
+                _neck.RestoreNeutral(new Quaternion(
+                    record.NeckX, record.NeckY, record.NeckZ, record.NeckW));
+                applied = true;
+            }
+
+            return applied;
+        }
+
+        private static MainJoints PoseFromRecord(CalibrationRecord record)
+        {
+            Vector3[] p = new Vector3[16];
+            for (int i = 0; i < 16 && i * 3 + 2 < record.Pose.Length; i++)
+            {
+                p[i] = new Vector3(
+                    record.Pose[i * 3],
+                    record.Pose[i * 3 + 1],
+                    record.Pose[i * 3 + 2]);
+            }
+
+            bool[] v = new bool[16];
+            if (record.PoseValid != null)
+            {
+                for (int i = 0; i < 16 && i < record.PoseValid.Length; i++)
+                    v[i] = record.PoseValid[i];
+            }
+
+            MainJoints s = new MainJoints();
+            s.SpineShoulder = p[0];
+            s.Neck = p[1];
+            s.Head = p[2];
+            s.ShoulderL = p[3];
+            s.ElbowL = p[4];
+            s.WristL = p[5];
+            s.HandL = p[6];
+            s.ShoulderR = p[7];
+            s.ElbowR = p[8];
+            s.WristR = p[9];
+            s.HandR = p[10];
+            s.SpineMid = p[11];
+            s.HandTipL = p[12];
+            s.ThumbL = p[13];
+            s.HandTipR = p[14];
+            s.ThumbR = p[15];
+
+            s.SpineValid = v[0];
+            s.NeckValid = v[1];
+            s.HeadValid = v[2];
+            s.ShoulderLValid = v[3];
+            s.ElbowLValid = v[4];
+            s.WristLValid = v[5];
+            s.HandLValid = v[6];
+            s.ShoulderRValid = v[7];
+            s.ElbowRValid = v[8];
+            s.WristRValid = v[9];
+            s.HandRValid = v[10];
+            s.SpineMidValid = v[11];
+            s.HandTipLValid = v[12];
+            s.ThumbLValid = v[13];
+            s.HandTipRValid = v[14];
+            s.ThumbRValid = v[15];
+            s.CalibrationReady = true;
+            s.CalibrationExact = true;
+            return s;
         }
 
         /// <summary>One line for the readout: which parts have a reference this run.</summary>
@@ -148,9 +495,9 @@ namespace robotics_control
             get
             {
                 return "shoulder " + (_provisional ? "default" : _calibrated ? "pose" : "waiting") +
-                       " | R wrist " + (_wristR.IsCalibrated ? "zeroed" : "straight hand") +
-                       " | L wrist " + (_wristL.IsCalibrated ? "zeroed" : "straight hand") +
-                       " | neck " + (_neck.IsCalibrated ? "zeroed" : "face");
+                       " | R wrist " + (_wristR.IsCalibrated ? "ok" : "--") +
+                       " | L wrist " + (_wristL.IsCalibrated ? "ok" : "--") +
+                       " | neck " + (_neck.IsCalibrated ? "ok" : "--");
             }
         }
 
@@ -427,7 +774,7 @@ namespace robotics_control
             ctx.Angles = angles;
             ctx.RollReference = _rollReference[rollChannel];
             ctx.Previous = (float[])angles.Clone();
-            ctx.WristTracked = left ? current.WristLValid : current.WristRValid;
+            ctx.WristTracked = left ? current.WristLObserved : current.WristRObserved;
             ctx.Targets = ArmGeometry.ComputeTargets(current, left);
             ctx.Solved = new bool[ArmChannels.Count];
 
@@ -466,10 +813,13 @@ namespace robotics_control
             bool[] gate = new bool[RobotConfig.ServoCount];
             bool torso = s.SpineValid && s.SpineMidValid && s.ShoulderLValid && s.ShoulderRValid;
 
-            bool rightShoulder = torso && s.ShoulderRValid && s.ElbowRValid;
-            bool rightForearm = rightShoulder && s.WristRValid;
-            bool leftShoulder = torso && s.ShoulderLValid && s.ElbowLValid;
-            bool leftForearm = leftShoulder && s.WristLValid;
+            // Motion accepts a sensor-inferred joint; calibration does not. The
+            // torso and each shoulder still have to be measured, so the frame the
+            // angles are referred to is always a real one.
+            bool rightShoulder = torso && s.ElbowRObserved;
+            bool rightForearm = rightShoulder && s.WristRObserved;
+            bool leftShoulder = torso && s.ElbowLObserved;
+            bool leftForearm = leftShoulder && s.WristLObserved;
 
             gate[(int)ServoIndex.RShoulderPitch] = rightShoulder;
             gate[(int)ServoIndex.RShoulderYaw] = rightShoulder;
@@ -485,11 +835,11 @@ namespace robotics_control
             gate[(int)ServoIndex.LElbowPitch] = leftForearm;
             gate[(int)ServoIndex.LElbowRoll] = leftForearm;
 
-            gate[(int)ServoIndex.RWristPitch] = s.ElbowRValid && s.WristRValid;
-            gate[(int)ServoIndex.RWristYaw] = s.ElbowRValid && s.WristRValid;
+            gate[(int)ServoIndex.RWristPitch] = s.ElbowRObserved && s.WristRObserved;
+            gate[(int)ServoIndex.RWristYaw] = s.ElbowRObserved && s.WristRObserved;
 
-            gate[(int)ServoIndex.LWristPitch] = s.ElbowLValid && s.WristLValid;
-            gate[(int)ServoIndex.LWristYaw] = s.ElbowLValid && s.WristLValid;
+            gate[(int)ServoIndex.LWristPitch] = s.ElbowLObserved && s.WristLObserved;
+            gate[(int)ServoIndex.LWristYaw] = s.ElbowLObserved && s.WristLObserved;
 
             bool neck = s.FaceOrientationValid;
             gate[(int)ServoIndex.NeckYaw] = neck;

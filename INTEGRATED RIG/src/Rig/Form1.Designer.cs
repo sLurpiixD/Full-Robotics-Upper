@@ -1813,7 +1813,7 @@
             // 
             this.lblShoulderReadout.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(30)))), ((int)(((byte)(30)))), ((int)(((byte)(30)))));
             this.lblShoulderReadout.Dock = System.Windows.Forms.DockStyle.Fill;
-            this.lblShoulderReadout.Font = new System.Drawing.Font("Consolas", 9.5F);
+            this.lblShoulderReadout.Font = new System.Drawing.Font("Consolas", 10.5F);
             this.lblShoulderReadout.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(241)))), ((int)(((byte)(241)))), ((int)(((byte)(241)))));
             this.lblShoulderReadout.Location = new System.Drawing.Point(8, 24);
             this.lblShoulderReadout.Name = "lblShoulderReadout";

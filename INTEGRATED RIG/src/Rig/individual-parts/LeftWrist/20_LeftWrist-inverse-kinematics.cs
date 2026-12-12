@@ -69,11 +69,12 @@ namespace robotics_control
         {
             float flex, dev, forearmLength, palmLength, tipLength;
             bool straight;
-            if (!TryMeasure(s, out flex, out dev, out forearmLength, out palmLength,
+            if (!MeasuredForZero(s) ||
+                !TryMeasure(s, out flex, out dev, out forearmLength, out palmLength,
                             out tipLength, out straight) || !straight)
             {
                 _calibrated = false;
-                _lastStatus = "auto-zero: straight hand needed";
+                _lastStatus = "auto-zero: straight measured hand needed";
                 return false;
             }
 
@@ -90,6 +91,17 @@ namespace robotics_control
             return true;
         }
 
+        /// <summary>
+        /// Auto-zero and length-latch need measured joints: an inferred wrist or
+        /// hand can be tens of centimetres off, and a neutral latched on one then
+        /// fails the length guard for the rest of the session.
+        /// </summary>
+        private static bool MeasuredForZero(MainJoints s)
+        {
+            return s != null && s.ElbowLValid && s.WristLValid &&
+                   (s.HandLValid || s.HandTipLValid);
+        }
+
         public void ResetCalibration()
         {
             _calibrated = false;
@@ -102,6 +114,33 @@ namespace robotics_control
             _flexFilter.Reset();
             _devFilter.Reset();
             _clock.Restart();
+        }
+
+        public bool TryCaptureNeutral(out float offsetA, out float offsetB,
+                                      out float forearmLength, out float palmLength,
+                                      out float tipLength)
+        {
+            offsetA = _flexOffset;
+            offsetB = _devOffset;
+            forearmLength = _calForearmLength;
+            palmLength = _calPalmLength;
+            tipLength = _calTipLength;
+            return _calibrated;
+        }
+
+        public void RestoreNeutral(float offsetA, float offsetB, float forearmLength,
+                                   float palmLength, float tipLength)
+        {
+            _flexOffset = offsetA;
+            _devOffset = offsetB;
+            _calForearmLength = forearmLength;
+            _calPalmLength = palmLength;
+            _calTipLength = tipLength;
+            _flexFilter.Reset();
+            _devFilter.Reset();
+            _clock.Restart();
+            _calibrated = true;
+            _lastStatus = "restored";
         }
 
         /// <summary>
@@ -142,20 +181,33 @@ namespace robotics_control
                      (tipLength < _calTipLength * 0.50f ||
                       tipLength > _calTipLength * 1.50f)))
                 {
-                    _lastStatus = "hold: joint length jump";
-                    return false;
+                    if (straight && MeasuredForZero(s))
+                    {
+                        CalibrateFromMeasurement(flex, dev, forearmLength,
+                                                 palmLength, tipLength);
+                    }
+                    else
+                    {
+                        _lastStatus = "hold: joint length jump";
+                        return false;
+                    }
                 }
             }
 
             if (!_calibrated)
             {
-                // Hold the configured neutral until a straight hand shows the
-                // zero. The handed-in project does the same (servo 90 below the
-                // first calibration), so no unsolved frame can command a limit.
-                if (straight)
+                // Hold the configured neutral until a straight, measured hand
+                // shows the zero. The handed-in project does the same (servo 90
+                // below the first calibration), so no unsolved frame can command
+                // a limit.
+                bool ready = straight && MeasuredForZero(s);
+                if (ready)
                     CalibrateFromMeasurement(flex, dev, forearmLength,
                                              palmLength, tipLength);
-                _lastStatus = straight ? "auto-zeroed" : "hold: straight hand needed";
+                _lastStatus = ready
+                    ? "auto-zeroed"
+                    : (straight ? "auto-zero: measured wrist needed"
+                                : "hold: straight hand needed");
                 WriteNeutral(angles, solved, pitchChannel, yawChannel);
                 return true;
             }
@@ -262,7 +314,7 @@ namespace robotics_control
             flex = dev = forearmLength = palmLength = tipLength = 0f;
             straight = false;
 
-            if (s == null || !s.ElbowLValid || !s.WristLValid)
+            if (s == null || !s.ElbowLObserved || !s.WristLObserved)
                 return false;
 
             Vector3 forearm = s.WristL - s.ElbowL;
@@ -276,14 +328,14 @@ namespace robotics_control
             bool palmOk = false;
             bool tipOk = false;
 
-            if (s.HandLValid)
+            if (s.HandLObserved)
             {
                 palmVec = s.HandL - s.WristL;
                 palmLength = palmVec.Length();
                 palmOk = palmLength >= MinPalmLength;
             }
 
-            if (s.HandTipLValid)
+            if (s.HandTipLObserved)
             {
                 tipVec = s.HandTipL - s.WristL;
                 tipLength = tipVec.Length();
@@ -293,13 +345,8 @@ namespace robotics_control
             Vector3 handDir;
             if (palmOk && tipOk)
             {
-                Vector3 palmDir = palmVec / palmLength;
-                Vector3 tipDir = tipVec / tipLength;
-                // Both points should indicate the same general hand direction.
-                // Averaging contradictory landmarks would invent a wrist bend.
-                if (Vector3.Dot(palmDir, tipDir) < 0.85f)
-                    return false;
-                Vector3 blended = PalmWeight * palmDir + (1f - PalmWeight) * tipDir;
+                Vector3 blended = PalmWeight * Vector3.Normalize(palmVec) +
+                                  (1f - PalmWeight) * Vector3.Normalize(tipVec);
                 if (blended.Length() < 0.1f)
                     return false;
                 handDir = Vector3.Normalize(blended);
@@ -342,10 +389,11 @@ namespace robotics_control
                   DeviationDirection;
             // The hand direction is a palm/tip blend, so a perfectly straight
             // wrist can land a little below 0.97. 0.95 is the auto-zero gate.
-            straight = forward >= 0.95f;
-            return ServoOutputGuard.Finite(flex) && ServoOutputGuard.Finite(dev) &&
-                   ServoOutputGuard.Finite(forearmLength) && ServoOutputGuard.Finite(palmLength) &&
-                   ServoOutputGuard.Finite(tipLength);
+            // The forearm must also point toward the sensor: with the arms down
+            // a straight hand would otherwise latch a neutral that the working
+            // arms-forward pose then reads 30 degrees away from.
+            straight = forward >= 0.95f && forearmDir.Z <= -0.45f;
+            return true;
         }
 
         /// <summary>The left project's OneEuro filter, threshold defaults included.</summary>

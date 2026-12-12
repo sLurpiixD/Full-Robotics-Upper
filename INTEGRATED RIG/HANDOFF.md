@@ -25,3 +25,11 @@ Append the date, PR, assigned integrator, group handoff, port commit, affected c
 - Hardware: not authorized and not attempted. No COM port was opened.
 - Unresolved: bench-verify both elbow roll directions with the mirror sign, the right wrist 30..-30 remap after the frame change, and a calibration save/apply/restore cycle.
 - Reviewer: unassigned.
+
+### Follow-up · right wrist guarded geometry
+
+- Integrated the repo right wrist's safety logic into the master wrist rather than replacing the module. The repo version needs the thumb, has no angle filter and lacks the `TryCaptureNeutral`/`RestoreNeutral` hooks the calibration library calls, so a straight revert would lose master behaviour and fail to compile.
+- Kept from master: mirrored left-wrist frame, 60/40 palm-tip blend, no thumb, One Euro pitch/yaw filters, `*Observed` eligibility, calibration hooks.
+- Ported from the repo: fingertip/palm agreement gate (tip dropped below 0.85, hold below 0.94 on a foreshortened hand), and finite-value rejection for the forearm/palm/tip vectors and the angles. No `ServoOutputGuard` dependency is introduced; the finite check is local.
+- Other parts: no change. The master working copy is authoritative and was not mirrored over.
+- Build: `msbuild KinectRig.sln /m:1 /p:Configuration=Debug` built both EXEs from a copy of the master folder. Hardware unchanged and untested.

@@ -12,7 +12,9 @@ namespace robotics_control
     /// hand direction is a 60 / 40 blend of the palm centre and the fingertip,
     /// and the dorsal axis is the fixed camera +Z. The thumb is deliberately not
     /// read - it is the joint that mis-tracks onto the other fingers and used to
-    /// trip the "palm-side jump" hold on this side.
+    /// trip the "palm-side jump" hold on this side. The group's fingertip/palm
+    /// agreement check is kept, so a tip that lands on another finger is dropped
+    /// before it enters the blend.
     ///
     /// Pitch and yaw are the hand direction decomposed on that frame, relative to
     /// the neutral captured on the first straight-hand frame (auto-zero). The
@@ -26,6 +28,14 @@ namespace robotics_control
         private const float MinHandLength = 0.05f;
         private const float MinPalmLength = 0.03f;
         private const float PalmWeight = 0.6f;
+
+        // Carried over from the repo right wrist (the group's submission): the
+        // fingertip is only trusted while it agrees with the palm centre, and a
+        // foreshortened hand needs both estimates. Without this, a tip that lands
+        // on an adjacent finger drags the 60/40 blend for several frames.
+        private const float TipAgreementDrop = 0.85f;
+        private const float TipAgreementForeshortened = 0.94f;
+        private const float EndOnViewDot = 0.90f;
 
         // Mirror of the left constants. Flexion is symmetric; the lateral
         // (deviation) axis flips because the right radial axis points the other
@@ -256,6 +266,8 @@ namespace robotics_control
                 return false;
 
             Vector3 forearm = s.WristR - s.ElbowR;
+            if (!Finite(forearm))
+                return false;
             forearmLength = forearm.Length();
             if (forearmLength < MinForearmLength)
                 return false;
@@ -269,6 +281,8 @@ namespace robotics_control
             if (s.HandRObserved)
             {
                 palmVec = s.HandR - s.WristR;
+                if (!Finite(palmVec))
+                    return false;
                 palmLength = palmVec.Length();
                 palmOk = palmLength >= MinPalmLength;
             }
@@ -276,8 +290,29 @@ namespace robotics_control
             if (s.HandTipRObserved)
             {
                 tipVec = s.HandTipR - s.WristR;
+                if (!Finite(tipVec))
+                    return false;
                 tipLength = tipVec.Length();
                 tipOk = tipLength >= MinHandLength;
+            }
+
+            // Repo right-wrist agreement check: a fingertip that disagrees with
+            // the palm centre is on another finger, so that frame uses the palm
+            // alone. When the hand points at the sensor the two estimates must
+            // agree before either is used, because both are foreshortened.
+            if (palmOk && tipOk)
+            {
+                float agreement = Vector3.Dot(
+                    Vector3.Normalize(palmVec), Vector3.Normalize(tipVec));
+                if (agreement < TipAgreementDrop)
+                {
+                    tipOk = false;
+                }
+                else if (agreement < TipAgreementForeshortened &&
+                         IsEndOn(palmVec, s.WristR))
+                {
+                    return false;
+                }
             }
 
             Vector3 handDir;
@@ -328,12 +363,40 @@ namespace robotics_control
 
             pitch = rawPitch;
             yaw = rawYaw;
+            if (!Finite(pitch) || !Finite(yaw))
+                return false;
             // A perfectly straight wrist can land a little below 0.97 because the
             // hand direction is a palm/tip blend. 0.95 is the auto-zero gate, and
             // the forearm must point toward the sensor so arms-down cannot latch
             // a neutral the working pose then reads 30 degrees away from.
             straight = forward >= 0.95f && forearmDir.Z <= -0.45f;
             return true;
+        }
+
+        /// <summary>
+        /// True when the hand points at or away from the sensor, where the palm
+        /// and fingertip vectors are foreshortened and their agreement matters.
+        /// </summary>
+        private static bool IsEndOn(Vector3 palmDir, Vector3 wrist)
+        {
+            if (palmDir.LengthSquared() < 1e-9f || wrist.LengthSquared() < 1e-6f)
+                return false;
+
+            float dot = Vector3.Dot(Vector3.Normalize(palmDir), Vector3.Normalize(wrist));
+            return Math.Abs(dot) >= EndOnViewDot;
+        }
+
+        // Same rejection the repo right wrist gets from ServoOutputGuard.Finite.
+        // This build keeps the wrist independent of that class, so the check is
+        // local. A NaN limb must hold, not be solved.
+        private static bool Finite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
+        private static bool Finite(Vector3 point)
+        {
+            return Finite(point.X) && Finite(point.Y) && Finite(point.Z);
         }
 
         /// <summary>The left project's OneEuro filter, threshold defaults included.</summary>

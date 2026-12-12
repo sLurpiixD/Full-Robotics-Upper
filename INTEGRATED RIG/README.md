@@ -179,9 +179,11 @@ thumb visible.
   wrist orientation drops. The thumb is not read. The left side keeps reading on a
   straight arm; the right side keeps its bend gate. **Calibrate** re-zeroes both.
 - **Right wrist**: uses the left wrist's proven frame, mirrored (palm 60% +
-  fingertip 40%, fixed dorsal axis) and **does not read the thumb**. Auto-zero on
-  the first straight, measured hand. **Calibrate** re-zeroes on demand; the
-  15-165 / 65-140 servo limits and 3x remap are unchanged.
+  fingertip 40%, fixed dorsal axis) and **does not read the thumb**. The group's
+  fingertip/palm agreement check is kept: a tip that disagrees with the palm
+  centre is dropped, and a foreshortened hand holds until both estimates agree.
+  Auto-zero on the first straight, measured hand. **Calibrate** re-zeroes on
+  demand; the 15-165 / 65-140 servo limits and 3x remap are unchanged.
 - **Left wrist**: auto-zero on the first straight-hand frame with the **palm
   facing the Kinect**. It uses the handed-in left-wrist frame (palm 60% +
   fingertip 40%, fixed dorsal axis) and **does not read the thumb**, so the

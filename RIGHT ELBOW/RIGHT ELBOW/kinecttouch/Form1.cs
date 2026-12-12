@@ -70,6 +70,26 @@ namespace head_control
             public Font Font;
         }
 
+        // Which signal the current roll angle was measured from. Hand landmarks are the
+        // most reliable pronation cue; the wrist quaternion is only a fallback.
+        private enum RollSource
+        {
+            None = 0,
+            HandLandmarks = 1,
+            WristOrientation = 2
+        }
+
+        // Frame that the forearm twist is measured against.
+        //   ArmRelative : elbow hinge. Tracks pronation relative to the upper arm; this
+        //                 is the natural feedback for a relative elbow servo.
+        //   WorldFixed  : sensor/world up. Tracks the hand's absolute orientation in the
+        //                 room, which also responds to raising or turning the arm.
+        private enum RollReferenceMode
+        {
+            ArmRelative = 0,
+            WorldFixed = 1
+        }
+
         private readonly List<LayoutRecord> _layoutRecords = new List<LayoutRecord>();
         private readonly List<Font> _scaledFonts = new List<Font>();
         private float _appliedFontScale = 1f;
@@ -104,11 +124,27 @@ namespace head_control
 
         private const float ElbowSmoothing = 0.75f;
 
-        // Wrist orientation is filtered enough to remove tracking jitter, while the
-        // output filter and deadband stay light so E07 still follows deliberate motion.
-        private const float ForearmWristFiltering = 0.75f;
-        private const float ForearmRotationSmoothing = 0.40f;
-        private const float ForearmRotationDeadbandDeg = 1.5f;
+        // --- ELBOW ROLL (forearm pronation / supination) tuning ---
+        // Roll is measured between an arm-attached reference axis (elbow hinge) and a
+        // hand-attached reference axis (thumb <-> fingertip). Both are projected onto the
+        // plane perpendicular to the forearm, so the measurement is relative to the arm
+        // rather than to the world. That is what stops ordinary arm/body motion from
+        // being reported as forearm roll.
+        private const float RollDirectionFilterWeight = 0.32f; // forearm/upper-arm axis low-pass
+        private const float RollReferenceFilterWeight = 0.35f; // arm reference axis low-pass
+        private const float RollHandFilterWeight = 0.45f;      // hand reference axis low-pass
+        private const float RollMeasurementSmoothing = 0.50f;  // new-sample weight for the angle
+        private const float RollMaxStepPerFrameDeg = 22f;      // rejects tracking teleports
+        private const float RollHingeSingularity = 0.18f;      // |sin(bend)| below this: arm too straight
+        private const float RollMinPerpendicularRatio = 0.22f; // projectable fraction of a reference axis
+        private const float RollStraightArmAxisStepDeg = 2.5f; // straight-elbow motion gate (~75 deg/s)
+        private const int   RollMedianWindow = 5;              // spike-rejecting median filter
+        private const int   NeutralCalibrationFrames = 18;     // ~0.6 s at 30 fps, averaged for a stable zero
+        private const float NeutralCalibrationMaxDeviationDeg = 10f; // restart if movement exceeds this
+
+        // Reference frame used by E07. Start with ArmRelative (pronation about the elbow)
+        // and press Ctrl+M at run time to switch to WorldFixed for an A/B comparison.
+        private const RollReferenceMode DefaultRollReferenceMode = RollReferenceMode.ArmRelative;
 
         private const string DefaultArduinoPortName = "COM14";
 
@@ -116,11 +152,27 @@ namespace head_control
         private float _elbowBendDeg;                 // human bend, degrees (GUI PITCH)
         private float _forearmRotationDeg;           // human twist, degrees (GUI ROLL)
         private bool _elbowInitialized;
+
+        // Roll detection state. The twist is measured between an arm-attached reference
+        // axis and a hand-attached reference axis, both perpendicular to the forearm.
+        private System.Numerics.Vector3 _forearmDirFiltered = System.Numerics.Vector3.Zero;
+        private System.Numerics.Vector3 _upperArmDirFiltered = System.Numerics.Vector3.Zero;
+        private System.Numerics.Vector3 _upperRollRef = System.Numerics.Vector3.Zero; // arm-attached axis
+        private System.Numerics.Vector3 _handRollRef = System.Numerics.Vector3.Zero;  // hand-attached axis
+        private readonly List<float> _rollMedianWindow = new List<float>();
+        private RollSource _rollSource = RollSource.None;
+        private RollSource _pendingRollSource = RollSource.None;
+        private int _pendingRollSourceFrames;
+        private RollReferenceMode _rollReferenceMode = DefaultRollReferenceMode;
         private bool _hasNeutralTwist;
         private float _neutralTwistDeg;
-        private System.Numerics.Vector3 _prevWristRefPerp = System.Numerics.Vector3.Zero;
-        private System.Numerics.Vector3 _worldRollRef = System.Numerics.Vector3.Zero;
-        private System.Numerics.Vector3 _forearmDirFiltered = System.Numerics.Vector3.Zero;
+        private double _neutralSampleSin;
+        private double _neutralSampleCos;
+        private int _neutralSampleCount;
+        private float _lastRawRollDeg;
+        private bool _hasLastRawRoll;
+        private System.Numerics.Vector3 _prevForearmDirRaw = System.Numerics.Vector3.Zero;
+        private bool _hasPrevForearmDirRaw;
 
         // --- Persistent right-arm overlay ---
         // The other joints are stored as offsets from the shoulder. If tracking drops
@@ -132,6 +184,7 @@ namespace head_control
         private Point? _overlayWristOffset;
         private Point? _overlayHandOffset;
         private Point? _overlayThumbOffset;
+        private Point? _overlayHandTipOffset;
 
         private int _lastSentElbow = -1;
         private int _lastSentForearm = -1;
@@ -140,6 +193,7 @@ namespace head_control
         // --- Right-arm presence ---
         private bool _rightArmTracked;
         private bool _readoutsCleared = true;
+        private ulong _trackedBodyId = ulong.MaxValue;
 
         // --- Serial port panel (created at runtime) ---
         private ComboBox _cboComPort;
@@ -459,6 +513,25 @@ namespace head_control
                 e.SuppressKeyPress = true;
                 ExitFullScreen();
             }
+            else if (e.KeyCode == Keys.R && (e.Control || e.Shift))
+            {
+                // Ctrl+R / Shift+R re-captures the current right-arm pose as the roll
+                // neutral. This is the quick way to re-zero between test runs.
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                ResetRollTracking();
+            }
+            else if (e.KeyCode == Keys.M && e.Control)
+            {
+                // Ctrl+M toggles the roll reference frame. Switching frames changes the
+                // meaning of the zero, so re-capture it immediately.
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                _rollReferenceMode = _rollReferenceMode == RollReferenceMode.ArmRelative
+                    ? RollReferenceMode.WorldFixed
+                    : RollReferenceMode.ArmRelative;
+                ResetRollTracking();
+            }
         }
 
         private static void HookCard(Panel panel, Color accent, Color gradientTop)
@@ -765,19 +838,37 @@ namespace head_control
         {
             if (_bodies == null) return null;
 
+            Body best = null;
+            float bestDistance = float.MaxValue;
+
             foreach (Body body in _bodies)
             {
                 if (body == null || !body.IsTracked) continue;
 
                 var joints = body.Joints;
-                if (joints[JointType.ShoulderRight].TrackingState == TrackingState.Tracked &&
-                    joints[JointType.ElbowRight].TrackingState == TrackingState.Tracked &&
-                    joints[JointType.WristRight].TrackingState == TrackingState.Tracked)
+                if (joints[JointType.ShoulderRight].TrackingState != TrackingState.Tracked ||
+                    joints[JointType.ElbowRight].TrackingState != TrackingState.Tracked ||
+                    joints[JointType.WristRight].TrackingState != TrackingState.Tracked)
                 {
-                    return body;
+                    continue;
+                }
+
+                // Stay locked to the same skeleton between frames. If that skeleton is
+                // gone, take the one nearest the sensor, so a person standing behind the
+                // operator cannot drive the arm.
+                if (body.TrackingId == _trackedBodyId) return body;
+
+                CameraSpacePoint spine = joints[JointType.SpineMid].Position;
+                float distance = spine.X * spine.X + spine.Y * spine.Y + spine.Z * spine.Z;
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = body;
                 }
             }
-            return null;
+
+            if (best != null) _trackedBodyId = best.TrackingId;
+            return best;
         }
 
         private void OnRightArmLost()
@@ -788,10 +879,8 @@ namespace head_control
                 // reference, and the next valid frame is sent even if the angle is the
                 // same as before the arm disappeared.
                 _elbowInitialized = false;
-                _hasNeutralTwist = false;
-                _forearmDirFiltered = System.Numerics.Vector3.Zero;
-                _worldRollRef = System.Numerics.Vector3.Zero;
-                _prevWristRefPerp = System.Numerics.Vector3.Zero;
+                ResetRollTracking();
+                _trackedBodyId = ulong.MaxValue;
                 _lastSentElbow = -1;
                 _lastSentForearm = -1;
                 _rightArmTracked = false;
@@ -840,6 +929,7 @@ namespace head_control
             UpdateOverlayOffset(joints[JointType.WristRight], shoulder, ref _overlayWristOffset);
             UpdateOverlayOffset(joints[JointType.HandRight], shoulder, ref _overlayHandOffset);
             UpdateOverlayOffset(joints[JointType.ThumbRight], shoulder, ref _overlayThumbOffset);
+            UpdateOverlayOffset(joints[JointType.HandTipRight], shoulder, ref _overlayHandTipOffset);
 
             DrawStoredRightArmOverlay();
         }
@@ -886,6 +976,15 @@ namespace head_control
                 DrawOverlaySegment(wrist, AddOffset(shoulder, _overlayHandOffset));
             if (_overlayThumbOffset.HasValue)
                 DrawOverlaySegment(wrist, AddOffset(shoulder, _overlayThumbOffset));
+
+            // The thumb-to-fingertip (lateral hand) axis is the reference that drives roll.
+            // Draw it in green so the operator can see what the measurement is using.
+            if (_overlayThumbOffset.HasValue && _overlayHandTipOffset.HasValue)
+            {
+                DrawOverlayReferenceSegment(
+                    AddOffset(shoulder, _overlayThumbOffset),
+                    AddOffset(shoulder, _overlayHandTipOffset));
+            }
         }
 
         private static Point AddOffset(Point origin, Point? offset)
@@ -902,6 +1001,15 @@ namespace head_control
                 new Bgr(Color.FromArgb(255, 86, 158)), 5);
             _kinectFrame.Draw(new CircleF(point1, 8), new Bgr(HudCyan), -1);
             _kinectFrame.Draw(new CircleF(point2, 8), new Bgr(HudCyan), -1);
+        }
+
+        private void DrawOverlayReferenceSegment(Point point1, Point point2)
+        {
+            if (_kinectFrame == null) return;
+
+            _kinectFrame.Draw(new LineSegment2D(point1, point2), new Bgr(HudGreen), 3);
+            _kinectFrame.Draw(new CircleF(point1, 5), new Bgr(HudGreen), -1);
+            _kinectFrame.Draw(new CircleF(point2, 5), new Bgr(HudGreen), -1);
         }
 
         // ------------------------------------------------------------------
@@ -960,13 +1068,19 @@ namespace head_control
         ///       Increases as the elbow bends.
         ///
         ///   ROLL / E07 (MG996R) = forearm pronation/supination (rotation about the
-        ///       forearm axis). Measured from the right WRIST joint orientation, not the
-        ///       thumb. The first valid frame becomes the neutral (0 degree) reference,
-        ///       so start with the right wrist in the pose you want to call neutral.
+        ///       forearm axis). The twist is measured between an arm-attached reference
+        ///       (the elbow hinge, seeded from the torso/shoulder line when the elbow is
+        ///       straight) and a hand-attached reference (thumb to fingertip), both
+        ///       projected onto the plane perpendicular to the forearm. The wrist joint
+        ///       orientation is used only as a fallback when the hand landmarks are not
+        ///       available.
         ///
-        /// The wrist orientation is referenced against a world axis projected onto the
-        /// forearm plane, so roll still works when the elbow points toward the sensor.
-        /// If wrist orientation is unavailable, the last valid value is held.
+        /// Because every reference travels with the arm, walking, leaning, turning and
+        /// raising the arm do not register as roll. The neutral (0 degree) pose is
+        /// averaged over several frames; press Ctrl+R to re-capture it at run time.
+        /// Press Ctrl+M to switch to a world-fixed reference (hand orientation relative
+        /// to the sensor) for comparison. If nothing trustworthy is available, the last
+        /// valid value is held.
         /// </summary>
         private void CalculateRightElbowServoAngles(Body body)
         {
@@ -1005,71 +1119,8 @@ namespace head_control
                 _elbowBendDeg = ElbowSmoothing * _elbowBendDeg + (1f - ElbowSmoothing) * bendDeg;
             }
 
-            // --- ROLL: forearm rotation ---
-            // The right wrist orientation is compared against a world axis projected
-            // onto the plane perpendicular to the forearm. No elbow hinge axis is used,
-            // so roll keeps working when the elbow points toward the sensor.
-            {
-                // Low-pass the forearm direction. Pronation does not move this axis, so
-                // filtering it removes tracking noise without adding lag to the twist.
-                if (_forearmDirFiltered.LengthSquared() < 0.25f)
-                    _forearmDirFiltered = forearmDir;
-                else
-                    _forearmDirFiltered = System.Numerics.Vector3.Normalize(
-                        System.Numerics.Vector3.Lerp(_forearmDirFiltered, forearmDir, 0.2f));
-
-                System.Numerics.Vector3 forearmRef = _forearmDirFiltered;
-
-                // Keep a stable world reference perpendicular to the forearm. Re-project
-                // it every frame so it follows the arm instead of jumping at singularities.
-                if (_worldRollRef.LengthSquared() < 0.25f)
-                    _worldRollRef = GetStableWorldRollReference(forearmRef);
-                else
-                {
-                    System.Numerics.Vector3 projected =
-                        _worldRollRef - System.Numerics.Vector3.Dot(_worldRollRef, forearmRef) * forearmRef;
-                    if (projected.LengthSquared() < 0.25f)
-                        _worldRollRef = GetStableWorldRollReference(forearmRef);
-                    else
-                        _worldRollRef = System.Numerics.Vector3.Normalize(projected);
-                }
-
-                System.Numerics.Vector3 wristRef = GetWristRollReference(body, forearmRef);
-
-                if (wristRef.LengthSquared() > 0.25f && _worldRollRef.LengthSquared() > 0.25f)
-                {
-                    if (_prevWristRefPerp.LengthSquared() > 0.25f)
-                    {
-                        System.Numerics.Vector3 blended = System.Numerics.Vector3.Lerp(
-                            _prevWristRefPerp, wristRef, 1f - ForearmWristFiltering);
-                        if (blended.LengthSquared() > 0.25f)
-                            wristRef = System.Numerics.Vector3.Normalize(blended);
-                    }
-                    _prevWristRefPerp = wristRef;
-
-                    float twistDeg = (float)(Math.Atan2(
-                        System.Numerics.Vector3.Dot(
-                            System.Numerics.Vector3.Cross(_worldRollRef, wristRef), forearmRef),
-                        System.Numerics.Vector3.Dot(_worldRollRef, wristRef)) * (180.0 / Math.PI));
-
-                    if (!_hasNeutralTwist)
-                    {
-                        _neutralTwistDeg = twistDeg;
-                        _hasNeutralTwist = true;
-                    }
-
-                    float relativeTwist = NormalizeAngleDeg(twistDeg - _neutralTwistDeg);
-
-                    // Small deadband only removes sensor jitter; deliberate wrist
-                    // rotation now reaches the servo with much less latency.
-                    if (Math.Abs(NormalizeAngleDeg(relativeTwist - _forearmRotationDeg)) >=
-                        ForearmRotationDeadbandDeg)
-                    {
-                        _forearmRotationDeg = SmoothAngleDeg(
-                            _forearmRotationDeg, relativeTwist, ForearmRotationSmoothing);
-                    }
-                }
-            }
+            // --- ROLL: forearm pronation / supination ---
+            UpdateForearmRoll(body, upperArmDir, forearmDir);
         }
 
         private static System.Numerics.Vector3 ToVector3(CameraSpacePoint csp)
@@ -1077,64 +1128,551 @@ namespace head_control
             return new System.Numerics.Vector3(csp.X, csp.Y, csp.Z);
         }
 
-        // Picks a world axis (up first, then right/forward) that is usable as a roll
-        // reference for the current forearm direction.
-        private static System.Numerics.Vector3 GetStableWorldRollReference(
-            System.Numerics.Vector3 forearmRef)
+        // ------------------------------------------------------------------
+        // Forearm roll measurement
+        //
+        // Anatomy recap: pronation/supination rotates the forearm (and therefore the
+        // hand) about the elbow->wrist axis. To measure only that rotation we compare
+        // two axes that are both attached to the measured arm:
+        //
+        //   * upperRollRef : the elbow hinge axis, upper arm x forearm. It is fixed to
+        //                    the upper arm and stays perpendicular to the forearm, so it
+        //                    rotates with the person instead of with the world.
+        //   * handRollRef  : thumb <-> fingertip, the lateral axis of the palm. It
+        //                    rotates visibly as the forearm twists.
+        //
+        // Because both axes move with the arm, walking, leaning, raising the arm or
+        // turning the torso no longer register as roll. That removes the phantom
+        // detections caused by the old world-axis reference.
+        // ------------------------------------------------------------------
+        private void UpdateForearmRoll(
+            Body body,
+            System.Numerics.Vector3 upperArmDir,
+            System.Numerics.Vector3 forearmDir)
         {
-            System.Numerics.Vector3[] candidates =
-            {
-                System.Numerics.Vector3.UnitY,
-                System.Numerics.Vector3.UnitX,
-                System.Numerics.Vector3.UnitZ
-            };
+            // When the elbow is close to straight the hinge axis is ill-conditioned and
+            // the reference is seeded from the torso. In that case only trust the roll
+            // while the forearm axis is stable: otherwise a straight-arm raise or a body
+            // turn slowly leaks into the measurement. With a bent elbow the hinge
+            // reference is already motion-invariant, so no gate is needed and pronation
+            // performed while the arm moves is still detected. WorldFixed intentionally
+            // responds to arm motion, so it is never gated.
+            float rawHingeLength = System.Numerics.Vector3.Cross(upperArmDir, forearmDir).Length();
+            bool elbowNearlyStraight = rawHingeLength <= RollHingeSingularity;
 
-            foreach (System.Numerics.Vector3 candidate in candidates)
+            if (_rollReferenceMode == RollReferenceMode.ArmRelative &&
+                elbowNearlyStraight && _hasPrevForearmDirRaw)
             {
-                System.Numerics.Vector3 projected =
-                    candidate - System.Numerics.Vector3.Dot(candidate, forearmRef) * forearmRef;
-                if (projected.LengthSquared() > 0.25f)
-                    return System.Numerics.Vector3.Normalize(projected);
+                float previousDot = Math.Max(-1f, Math.Min(1f,
+                    System.Numerics.Vector3.Dot(_prevForearmDirRaw, forearmDir)));
+                float axisStepDeg = (float)(Math.Acos(previousDot) * (180.0 / Math.PI));
+                if (axisStepDeg > RollStraightArmAxisStepDeg)
+                {
+                    _prevForearmDirRaw = forearmDir;
+                    return; // hold through straight-arm gross motion
+                }
+            }
+            _prevForearmDirRaw = forearmDir;
+            _hasPrevForearmDirRaw = true;
+
+            // Low-pass the segment axes. Pure pronation barely moves them, so this
+            // removes joint noise without adding meaningful lag to the twist itself.
+            _upperArmDirFiltered = LowPassDirection(
+                _upperArmDirFiltered, upperArmDir, RollDirectionFilterWeight);
+            _forearmDirFiltered = LowPassDirection(
+                _forearmDirFiltered, forearmDir, RollDirectionFilterWeight);
+
+            System.Numerics.Vector3 forearmAxis = _forearmDirFiltered;
+            if (forearmAxis.LengthSquared() < 0.25f || _upperArmDirFiltered.LengthSquared() < 0.25f)
+                return;
+
+            // --- 1) Reference axis (selectable frame) ---
+            if (_rollReferenceMode == RollReferenceMode.WorldFixed)
+            {
+                // World/sensor-fixed measure, matching the original behavior: seed from a
+                // world axis, then carry that reference forward by re-projecting it onto
+                // the plane perpendicular to the forearm. This tracks the hand's absolute
+                // orientation in the room while avoiding jumps when the fallback axis
+                // would otherwise change.
+                System.Numerics.Vector3 transported;
+                if (TryProjectDirection(
+                        _upperRollRef, forearmAxis,
+                        RollMinPerpendicularRatio, out transported))
+                {
+                    _upperRollRef = transported;
+                }
+                else
+                {
+                    System.Numerics.Vector3 worldRef;
+                    if (!TryGetWorldRollReference(forearmAxis, out worldRef)) return;
+                    _upperRollRef = worldRef;
+                }
+            }
+            else
+            {
+                // Arm-attached reference axis (default): the elbow hinge rotates with the
+                // person, so it is invariant to whole-arm and whole-body motion.
+                System.Numerics.Vector3 armRef;
+                System.Numerics.Vector3 hinge = System.Numerics.Vector3.Cross(
+                    _upperArmDirFiltered, forearmAxis);
+                float hingeLength = hinge.Length();
+
+                if (hingeLength > RollHingeSingularity)
+                {
+                    armRef = hinge / hingeLength;
+                }
+                else if (_upperRollRef.LengthSquared() > 0.25f)
+                {
+                    // Elbow is nearly straight, so the hinge is ill-conditioned. Carry the
+                    // previous hinge forward along the forearm instead of collapsing to zero.
+                    armRef = TransportReference(_upperRollRef, forearmAxis);
+                }
+                else
+                {
+                    // No hinge has ever been seen. Seed from the torso so the first frames
+                    // of a straight-arm pose still have a valid, body-relative reference.
+                    armRef = BuildBodyRollReference(body, forearmAxis);
+                }
+
+                if (armRef.LengthSquared() < 0.25f) return;
+
+                // Keep the hinge continuous. The cross product flips sign if the bend plane
+                // flips (hyperextension), which would otherwise look like a 180 degree jump.
+                if (_upperRollRef.LengthSquared() > 0.25f &&
+                    System.Numerics.Vector3.Dot(_upperRollRef, armRef) < 0f)
+                {
+                    armRef = -armRef;
+                }
+
+                _upperRollRef = LowPassDirection(_upperRollRef, armRef, RollReferenceFilterWeight);
+                _upperRollRef = TransportReference(_upperRollRef, forearmAxis);
             }
 
-            return System.Numerics.Vector3.Zero;
+            if (_upperRollRef.LengthSquared() < 0.25f) return;
+
+            // --- 2) Hand-attached reference axis ---
+            RollSource source;
+            System.Numerics.Vector3 handRef;
+            if (TryGetLandmarkRollReference(body, forearmAxis, out handRef))
+            {
+                source = RollSource.HandLandmarks;
+            }
+            else if (TryGetWristRollReference(body, forearmAxis, out handRef))
+            {
+                source = RollSource.WristOrientation;
+            }
+            else
+            {
+                // Nothing trustworthy this frame. Hold the last angle rather than
+                // inventing motion from noise.
+                return;
+            }
+
+            if (_handRollRef.LengthSquared() > 0.25f &&
+                System.Numerics.Vector3.Dot(_handRollRef, handRef) < 0f)
+            {
+                handRef = -handRef;
+            }
+
+            RollSource previousSource = _rollSource;
+            if (!TryResolveRollSource(source))
+            {
+                // The alternate source is only flickering in. Hold the last value for
+                // these frames instead of switching (and re-zeroing) repeatedly.
+                return;
+            }
+            bool sourceChanged = source != previousSource;
+            if (sourceChanged)
+            {
+                // Each source has its own reference axis. Do not blend across sources,
+                // or the transition itself would look like a real twist. Restart from
+                // the new axis and re-anchor the zero below.
+                _handRollRef = handRef;
+                _rollMedianWindow.Clear();
+                _hasLastRawRoll = false;
+            }
+            else
+            {
+                float handWeight = source == RollSource.HandLandmarks
+                    ? RollHandFilterWeight
+                    : RollHandFilterWeight * 0.6f;
+                _handRollRef = LowPassDirection(_handRollRef, handRef, handWeight);
+            }
+
+            _handRollRef = TransportReference(_handRollRef, forearmAxis);
+            if (_handRollRef.LengthSquared() < 0.25f) return;
+
+            // --- 3) Signed twist about the forearm axis ---
+            float twistDeg = SignedAngleDeg(_upperRollRef, _handRollRef, forearmAxis);
+
+            // Tracking teleports (hand re-acquired in a different place) must not be
+            // passed on as a real roll. Limit how far the raw value can move per frame.
+            if (_hasLastRawRoll)
+            {
+                float step = NormalizeAngleDeg(twistDeg - _lastRawRollDeg);
+                if (Math.Abs(step) > RollMaxStepPerFrameDeg)
+                {
+                    twistDeg = NormalizeAngleDeg(
+                        _lastRawRollDeg + Math.Sign(step) * RollMaxStepPerFrameDeg);
+                }
+            }
+            _lastRawRollDeg = twistDeg;
+            _hasLastRawRoll = true;
+
+            // Median filter removes single-frame spikes without delaying steady motion.
+            _rollMedianWindow.Add(twistDeg);
+            while (_rollMedianWindow.Count > RollMedianWindow)
+                _rollMedianWindow.RemoveAt(0);
+            float filteredTwist = MedianAngle(_rollMedianWindow);
+
+            // A source change has its own zero offset (wrist local axes vs hand
+            // landmarks). Re-anchor the neutral so the reported angle stays continuous.
+            if (sourceChanged)
+            {
+                if (_hasNeutralTwist)
+                    _neutralTwistDeg = NormalizeAngleDeg(filteredTwist - _forearmRotationDeg);
+                _rollSource = source;
+            }
+
+            // --- 4) Neutral calibration ---
+            // Average many frames instead of trusting the very first one. A single
+            // noisy frame was a common cause of a permanent roll offset.
+            if (!_hasNeutralTwist)
+            {
+                double radians = filteredTwist * Math.PI / 180.0;
+
+                // If the pose is sweeping (a real pronation) instead of resting, throw
+                // away the partial average and start again. This makes the zero point
+                // land on a stable pose rather than on the middle of a movement.
+                if (_neutralSampleCount > 0)
+                {
+                    float meanDeg = (float)(Math.Atan2(
+                        _neutralSampleSin, _neutralSampleCos) * (180.0 / Math.PI));
+                    float deviation = Math.Abs(NormalizeAngleDeg(filteredTwist - meanDeg));
+                    if (deviation > NeutralCalibrationMaxDeviationDeg)
+                    {
+                        _neutralSampleSin = 0.0;
+                        _neutralSampleCos = 0.0;
+                        _neutralSampleCount = 0;
+                    }
+                }
+
+                _neutralSampleSin += Math.Sin(radians);
+                _neutralSampleCos += Math.Cos(radians);
+                _neutralSampleCount++;
+
+                if (_neutralSampleCount < NeutralCalibrationFrames)
+                {
+                    _forearmRotationDeg = 0f;
+                    return;
+                }
+
+                _neutralTwistDeg = (float)(Math.Atan2(
+                    _neutralSampleSin, _neutralSampleCos) * (180.0 / Math.PI));
+                _hasNeutralTwist = true;
+            }
+
+            float relativeTwist = NormalizeAngleDeg(filteredTwist - _neutralTwistDeg);
+
+            // Deliberately no deadband on the measurement: a measurement deadband made
+            // slow, real pronation look like "no motion". Jitter is already handled by
+            // the median + low-pass, and the servo output has its own 2 degree deadband.
+            _forearmRotationDeg = SmoothAngleDeg(
+                _forearmRotationDeg, relativeTwist, 1f - RollMeasurementSmoothing);
+        }
+
+        // Source hysteresis. Hand landmarks are preferred, but every source switch
+        // re-anchors the zero, so a one-frame flicker must not cause a switch (that
+        // would otherwise absorb real rotation). Returns true when the frame can be
+        // processed; false means "hold the last value this frame".
+        private bool TryResolveRollSource(RollSource available)
+        {
+            if (available == _rollSource)
+            {
+                _pendingRollSource = RollSource.None;
+                _pendingRollSourceFrames = 0;
+                return true;
+            }
+
+            if (available != _pendingRollSource)
+            {
+                _pendingRollSource = available;
+                _pendingRollSourceFrames = 0;
+            }
+            _pendingRollSourceFrames++;
+
+            int requiredFrames =
+                _rollSource == RollSource.None ? 1 :
+                available == RollSource.HandLandmarks ? 3 : 10;
+
+            if (_pendingRollSourceFrames < requiredFrames) return false;
+
+            _rollSource = available;
+            _pendingRollSource = RollSource.None;
+            _pendingRollSourceFrames = 0;
+            return true;
+        }
+
+        // Builds a hand-attached roll reference from the thumb and fingertip. Returns
+        // false when the hand landmarks are missing or the resulting axis is too close
+        // to the forearm to carry roll information.
+        private static bool TryGetLandmarkRollReference(
+            Body body,
+            System.Numerics.Vector3 forearmAxis,
+            out System.Numerics.Vector3 handRef)
+        {
+            handRef = System.Numerics.Vector3.Zero;
+
+            var joints = body.Joints;
+            System.Numerics.Vector3 wrist = ToVector3(joints[JointType.WristRight].Position);
+            System.Numerics.Vector3 hand = ToVector3(joints[JointType.HandRight].Position);
+            System.Numerics.Vector3 thumb = ToVector3(joints[JointType.ThumbRight].Position);
+            System.Numerics.Vector3 tip = ToVector3(joints[JointType.HandTipRight].Position);
+
+            bool handOk = IsUsableLandmark(joints[JointType.HandRight], wrist);
+            bool thumbOk = IsUsableLandmark(joints[JointType.ThumbRight], wrist);
+            bool tipOk = IsUsableLandmark(joints[JointType.HandTipRight], wrist);
+
+            if (!thumbOk) return false;
+
+            // Wrist -> Hand runs along the forearm and carries little roll. The useful
+            // cues are the lateral ones: thumb->fingertip across the knuckles, then
+            // palm-centre->thumb, then the radial side of the hand.
+            System.Numerics.Vector3 lateral;
+            if (tipOk)
+                lateral = tip - thumb;
+            else if (handOk)
+                lateral = hand - thumb;
+            else
+                lateral = thumb - wrist;
+
+            return TryProjectDirection(lateral, forearmAxis, RollMinPerpendicularRatio, out handRef);
         }
 
         // Returns the right wrist's roll direction: a local wrist axis rotated into
-        // camera space and made perpendicular to the forearm axis. Vector3.Zero means
-        // the orientation is unavailable or the axis is too close to the forearm.
-        private static System.Numerics.Vector3 GetWristRollReference(
-            Body body, System.Numerics.Vector3 forearmRef)
+        // camera space and made perpendicular to the forearm axis. Used only when the
+        // hand landmarks are not available.
+        private static bool TryGetWristRollReference(
+            Body body,
+            System.Numerics.Vector3 forearmAxis,
+            out System.Numerics.Vector3 wristRef)
         {
+            wristRef = System.Numerics.Vector3.Zero;
+
             JointOrientation wristOrientation;
             if (body.JointOrientations == null ||
                 !body.JointOrientations.TryGetValue(JointType.WristRight, out wristOrientation))
             {
-                return System.Numerics.Vector3.Zero;
+                return false;
             }
 
             Microsoft.Kinect.Vector4 q = wristOrientation.Orientation;
             System.Numerics.Quaternion rotation =
                 new System.Numerics.Quaternion(q.X, q.Y, q.Z, q.W);
-            if (rotation.LengthSquared() < Epsilon) return System.Numerics.Vector3.Zero;
+            if (rotation.LengthSquared() < Epsilon) return false;
             rotation = System.Numerics.Quaternion.Normalize(rotation);
 
             System.Numerics.Vector3 localX = System.Numerics.Vector3.Transform(
-                new System.Numerics.Vector3(1f, 0f, 0f), rotation);
+                System.Numerics.Vector3.UnitX, rotation);
             System.Numerics.Vector3 perpendicular =
-                localX - System.Numerics.Vector3.Dot(localX, forearmRef) * forearmRef;
+                localX - System.Numerics.Vector3.Dot(localX, forearmAxis) * forearmAxis;
 
             // If local X is aligned with the forearm, use the wrist's local Z axis.
             if (perpendicular.LengthSquared() < 0.04f)
             {
                 System.Numerics.Vector3 localZ = System.Numerics.Vector3.Transform(
-                    new System.Numerics.Vector3(0f, 0f, 1f), rotation);
+                    System.Numerics.Vector3.UnitZ, rotation);
                 perpendicular =
-                    localZ - System.Numerics.Vector3.Dot(localZ, forearmRef) * forearmRef;
+                    localZ - System.Numerics.Vector3.Dot(localZ, forearmAxis) * forearmAxis;
             }
 
-            if (perpendicular.LengthSquared() < 0.04f) return System.Numerics.Vector3.Zero;
-            return System.Numerics.Vector3.Normalize(perpendicular);
+            if (perpendicular.LengthSquared() < 0.04f) return false;
+            wristRef = System.Numerics.Vector3.Normalize(perpendicular);
+            return true;
+        }
+
+        // Body-relative seed used when the elbow is straight and no hinge has been seen
+        // yet. Spine mid -> spine shoulder is the torso "up" axis; the shoulder line is
+        // the torso "right" axis. Either gives a stable roll reference.
+        private static System.Numerics.Vector3 BuildBodyRollReference(
+            Body body,
+            System.Numerics.Vector3 forearmAxis)
+        {
+            var joints = body.Joints;
+
+            System.Numerics.Vector3 torsoUp =
+                ToVector3(joints[JointType.SpineShoulder].Position) -
+                ToVector3(joints[JointType.SpineMid].Position);
+            System.Numerics.Vector3 shoulderLine =
+                ToVector3(joints[JointType.ShoulderRight].Position) -
+                ToVector3(joints[JointType.ShoulderLeft].Position);
+
+            System.Numerics.Vector3 projected;
+            if (TryProjectDirection(torsoUp, forearmAxis, RollMinPerpendicularRatio, out projected))
+                return projected;
+            if (TryProjectDirection(shoulderLine, forearmAxis, RollMinPerpendicularRatio, out projected))
+                return projected;
+
+            return System.Numerics.Vector3.Zero;
+        }
+
+        // World/sensor-fixed roll reference used by RollReferenceMode.WorldFixed.
+        // Projects the sensor's up axis onto the plane perpendicular to the forearm, and
+        // falls back to the horizontal axes when the forearm is nearly vertical. This is
+        // the absolute-orientation measurement the original implementation approximated.
+        private static bool TryGetWorldRollReference(
+            System.Numerics.Vector3 forearmAxis,
+            out System.Numerics.Vector3 worldRef)
+        {
+            if (TryProjectDirection(
+                    System.Numerics.Vector3.UnitY, forearmAxis,
+                    RollMinPerpendicularRatio, out worldRef))
+                return true;
+            if (TryProjectDirection(
+                    System.Numerics.Vector3.UnitX, forearmAxis,
+                    RollMinPerpendicularRatio, out worldRef))
+                return true;
+            if (TryProjectDirection(
+                    System.Numerics.Vector3.UnitZ, forearmAxis,
+                    RollMinPerpendicularRatio, out worldRef))
+                return true;
+
+            worldRef = System.Numerics.Vector3.Zero;
+            return false;
+        }
+
+        // Projects direction onto the plane perpendicular to axis and normalizes it.
+        // Fails when the direction is (nearly) parallel to the axis, because then it
+        // contains no usable roll information.
+        private static bool TryProjectDirection(
+            System.Numerics.Vector3 direction,
+            System.Numerics.Vector3 axis,
+            float minPerpendicularRatio,
+            out System.Numerics.Vector3 result)
+        {
+            result = System.Numerics.Vector3.Zero;
+            if (!IsFinite(direction) || direction.LengthSquared() < 1e-8f) return false;
+            if (axis.LengthSquared() < 1e-8f) return false;
+
+            System.Numerics.Vector3 unitAxis = System.Numerics.Vector3.Normalize(axis);
+            System.Numerics.Vector3 unit = System.Numerics.Vector3.Normalize(direction);
+            System.Numerics.Vector3 perpendicular =
+                unit - System.Numerics.Vector3.Dot(unit, unitAxis) * unitAxis;
+
+            if (perpendicular.Length() < minPerpendicularRatio) return false;
+
+            result = System.Numerics.Vector3.Normalize(perpendicular);
+            return true;
+        }
+
+        // Hand landmarks may be reported as Inferred while still being usable. Reject
+        // them only when they are missing, non-finite, or implausibly far from the wrist.
+        private static bool IsUsableLandmark(Joint joint, System.Numerics.Vector3 wrist)
+        {
+            if (joint.TrackingState == TrackingState.NotTracked) return false;
+
+            System.Numerics.Vector3 position = ToVector3(joint.Position);
+            if (!IsFinite(position)) return false;
+
+            float distance = System.Numerics.Vector3.Distance(position, wrist);
+            return distance > 1e-4f && distance < 0.40f;
+        }
+
+        // Low-passes a direction vector, keeping it normalized and continuous. The sign
+        // is aligned to the previous vector so a reference never flips through zero.
+        private static System.Numerics.Vector3 LowPassDirection(
+            System.Numerics.Vector3 previous,
+            System.Numerics.Vector3 target,
+            float weight)
+        {
+            if (!IsFinite(target) || target.LengthSquared() < 1e-8f) return previous;
+
+            weight = Math.Max(0f, Math.Min(1f, weight));
+            System.Numerics.Vector3 unit = System.Numerics.Vector3.Normalize(target);
+
+            if (previous.LengthSquared() < 0.25f) return unit;
+            if (System.Numerics.Vector3.Dot(previous, unit) < 0f) unit = -unit;
+
+            System.Numerics.Vector3 blended = previous + (unit - previous) * weight;
+            if (blended.LengthSquared() < 1e-8f) return unit;
+            return System.Numerics.Vector3.Normalize(blended);
+        }
+
+        // Re-projects a reference axis perpendicular to a new forearm axis, so it can be
+        // carried forward through near-straight-elbow frames without a jump.
+        private static System.Numerics.Vector3 TransportReference(
+            System.Numerics.Vector3 reference,
+            System.Numerics.Vector3 axis)
+        {
+            if (!IsFinite(reference) || reference.LengthSquared() < 1e-8f) return System.Numerics.Vector3.Zero;
+            if (axis.LengthSquared() < 1e-8f) return System.Numerics.Vector3.Zero;
+
+            System.Numerics.Vector3 unitAxis = System.Numerics.Vector3.Normalize(axis);
+            System.Numerics.Vector3 projected =
+                reference - System.Numerics.Vector3.Dot(reference, unitAxis) * unitAxis;
+
+            if (projected.LengthSquared() < 1e-6f) return System.Numerics.Vector3.Zero;
+            return System.Numerics.Vector3.Normalize(projected);
+        }
+
+        // Signed angle from -> to about axis, in degrees. Both input vectors should be
+        // perpendicular to axis; then this is exactly the twist angle.
+        private static float SignedAngleDeg(
+            System.Numerics.Vector3 from,
+            System.Numerics.Vector3 to,
+            System.Numerics.Vector3 axis)
+        {
+            float x = System.Numerics.Vector3.Dot(from, to);
+            float y = System.Numerics.Vector3.Dot(
+                System.Numerics.Vector3.Cross(from, to), axis);
+            return (float)(Math.Atan2(y, x) * (180.0 / Math.PI));
+        }
+
+        // Median of an angle window. Values are unwrapped relative to the oldest sample
+        // first so a window that straddles +/-180 degrees still produces a sensible
+        // median. The per-frame step limiter keeps the window span well under 180 deg.
+        private static float MedianAngle(List<float> values)
+        {
+            if (values == null || values.Count == 0) return 0f;
+            if (values.Count == 1) return values[0];
+
+            float baseValue = values[0];
+            var unwrapped = new List<float>(values.Count);
+            for (int i = 0; i < values.Count; i++)
+                unwrapped.Add(baseValue + NormalizeAngleDeg(values[i] - baseValue));
+
+            unwrapped.Sort();
+            return NormalizeAngleDeg(unwrapped[unwrapped.Count / 2]);
+        }
+
+        private static bool IsFinite(System.Numerics.Vector3 value)
+        {
+            return !(float.IsNaN(value.X) || float.IsNaN(value.Y) || float.IsNaN(value.Z) ||
+                     float.IsInfinity(value.X) || float.IsInfinity(value.Y) || float.IsInfinity(value.Z));
+        }
+
+        // Clears every roll-related filter/calibration value. Called when the right arm
+        // is lost so re-acquisition starts from a clean, unbiased state.
+        private void ResetRollTracking()
+        {
+            _forearmDirFiltered = System.Numerics.Vector3.Zero;
+            _upperArmDirFiltered = System.Numerics.Vector3.Zero;
+            _upperRollRef = System.Numerics.Vector3.Zero;
+            _handRollRef = System.Numerics.Vector3.Zero;
+            _rollMedianWindow.Clear();
+            _rollSource = RollSource.None;
+            _pendingRollSource = RollSource.None;
+            _pendingRollSourceFrames = 0;
+            _hasNeutralTwist = false;
+            _neutralTwistDeg = 0f;
+            _neutralSampleSin = 0.0;
+            _neutralSampleCos = 0.0;
+            _neutralSampleCount = 0;
+            _lastRawRollDeg = 0f;
+            _hasLastRawRoll = false;
+            _prevForearmDirRaw = System.Numerics.Vector3.Zero;
+            _hasPrevForearmDirRaw = false;
+            _forearmRotationDeg = 0f;
         }
 
         private static float NormalizeAngleDeg(float angleDeg)
@@ -1185,11 +1723,21 @@ namespace head_control
                 _forearmRotationDeg, ForearmRotationInputMinDeg, ForearmRotationInputMaxDeg,
                 forearmOutMin, forearmOutMax);
 
-            if (_lblTrackingStatus != null && !_lblTrackingStatus.IsDisposed &&
-                !_lblTrackingStatus.Text.StartsWith("RIGHT ARM: TRACKED", StringComparison.Ordinal))
+            if (_lblTrackingStatus != null && !_lblTrackingStatus.IsDisposed)
             {
-                _lblTrackingStatus.Text = "RIGHT ARM: TRACKED // OUTPUT LIVE";
-                _lblTrackingStatus.ForeColor = HudGreen;
+                string rollSource = _rollSource == RollSource.HandLandmarks ? "HAND"
+                    : _rollSource == RollSource.WristOrientation ? "WRIST" : "--";
+                string refMode = _rollReferenceMode == RollReferenceMode.ArmRelative
+                    ? "ARM" : "WORLD";
+                string status = !_hasNeutralTwist
+                    ? "RIGHT ARM: TRACKED // HOLD STILL - CALIBRATING ROLL (REF: " + refMode + ")"
+                    : "RIGHT ARM: TRACKED // OUTPUT LIVE // SRC: " + rollSource + " // REF: " + refMode;
+
+                if (_lblTrackingStatus.Text != status)
+                {
+                    _lblTrackingStatus.Text = status;
+                    _lblTrackingStatus.ForeColor = HudGreen;
+                }
             }
 
             // Update HUD text at the same 10 Hz as the other readouts. At 50 Hz the

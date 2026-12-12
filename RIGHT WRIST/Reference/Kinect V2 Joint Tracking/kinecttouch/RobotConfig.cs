@@ -52,6 +52,9 @@ namespace head_control
         public const int DefaultBaud = 115200;
         public const int SendRateHz = 25;
         public const float WatchdogMs = 1000f;
+        public const float WristYawMin = 70f;
+        public const float WristYawMax = 135f;
+        public const float WristYawCenter = 90f;
 
         // Temporary IK debugging: ignore the per-servo mechanical limits and
         // allow the solver to represent negative joint angles.
@@ -99,6 +102,11 @@ namespace head_control
                 ServoConfig c = Servos[index];
                 c.Min = ReadFloat(row.Cells[4].Value, c.Min);
                 c.Max = ReadFloat(row.Cells[5].Value, c.Max);
+                if (index == (int)ServoIndex.RWristYaw)
+                {
+                    c.Min = Math.Max(WristYawMin, Math.Min(WristYawMax, c.Min));
+                    c.Max = Math.Max(c.Min, Math.Min(WristYawMax, c.Max));
+                }
                 c.Neutral = ReadFloat(row.Cells[6].Value, c.Neutral);
                 c.TposeAngle = ReadFloat(row.Cells[7].Value, c.TposeAngle);
                 c.Invert = ReadBool(row.Cells[8].Value, c.Invert);
@@ -151,13 +159,14 @@ namespace head_control
             Add(s, ServoIndex.RShoulderRoll, "R Shoulder Roll", "upper arm", -1, true);
             Add(s, ServoIndex.RElbowPitch, "R Elbow Pitch", "hinge", -1, true);
             Add(s, ServoIndex.RElbowRoll, "R Elbow Roll", "forearm", -1, true);
-            Add(s, ServoIndex.RWristPitch, "R Wrist Pitch", "X", 37, false);
-            Add(s, ServoIndex.RWristYaw, "R Wrist Yaw", "Y", 38, true);
+            Add(s, ServoIndex.RWristPitch, "R Wrist Pitch", "X", 38, false);
+            Add(s, ServoIndex.RWristYaw, "R Wrist Yaw", "Y", 37, true);
             // Mechanical travel measured on the assembled wrist.
             s[(int)ServoIndex.RWristPitch].Min = 15f;
             s[(int)ServoIndex.RWristPitch].Max = 165f;
-            s[(int)ServoIndex.RWristYaw].Min = 65f;
-            s[(int)ServoIndex.RWristYaw].Max = 140f;
+            s[(int)ServoIndex.RWristYaw].Min = WristYawMin;
+            s[(int)ServoIndex.RWristYaw].Max = WristYawMax;
+            s[(int)ServoIndex.RWristYaw].TposeAngle = WristYawCenter;
             return s;
         }
 

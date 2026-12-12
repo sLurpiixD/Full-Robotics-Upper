@@ -1,5 +1,11 @@
 # RIGHT WRIST handoff
 
+## 2026-12-13 standalone Mega servo swap
+
+The actuators traded mechanical roles with their signal wires in place. The standalone app and Mega sketch now route channel 15 (pitch) to D38 and channel 16 (yaw) to D37. The app defaults and Mega sketch constrain yaw to 70–135 degrees. A yaw command of 180 degrees is capped to 135 degrees. The app requests 90 degrees for yaw on E-stop and the Mega targets 90 degrees on timeout. Pitch behavior, IK math, and Uno and ESP32 firmware are unchanged.
+
+Visual Studio MSBuild rebuilt RightWrist.sln in Debug with zero warnings and errors. The EXE started with servo output off. An MSVC host simulation sent angle frames to the standalone sketch and verified pin routing, yaw limits at both ends, and the 90 degree watchdog target. No AVR build, upload or powered motion test. The shared E-STOP fix is separately proposed in PR #5.
+
 ## 2026-12-12 · Source inventory
 
 - Baseline `f8085df`. Inspect `Reference/Kinect V2 Joint Tracking/kinecttouch/IkSolver.cs` and TryGetWristFrame and AcceptWristFrame.

@@ -1,4 +1,4 @@
-// Joint tracking form and runtime wiring.
+﻿// Joint tracking form and runtime wiring.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;

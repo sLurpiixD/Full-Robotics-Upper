@@ -1,3 +1,5 @@
-# Folder review only. No repository-wide integrator has been assigned.
-# Match the space in the folder name with a single wildcard.
-/RIGHT?WRIST/ @sLurpiixD
+# Integration review across the central repository.
+* @Jiii0
+# A specific match replaces the default, so include both reviewers.
+/RIGHT?WRIST/ @Jiii0 @sLurpiixD
+/INTEGRATED?RIG/src/Rig/individual-parts/RightWrist/ @Jiii0 @sLurpiixD

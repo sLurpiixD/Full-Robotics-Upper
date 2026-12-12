@@ -2,7 +2,7 @@
  * Kinect_Servo_Controller.ino
  * Arduino Mega @ 115200 baud
  *
- * Right wrist pitch on Mega D37 and yaw on D38.
+ * Right wrist pitch on Mega D38 and yaw on D37.
  * Existing PC protocol: 17 wire slots; wrist angles occupy slots 15 and 16.
  * <A,SEQ,6,32768,1,A0,...,A16,CS>
  * <C,S0,A0,T0,...,S16,A16,T16,CS>
@@ -21,7 +21,9 @@
 const byte SERVO_COUNT = 2;
 const byte WIRE_CHANNELS = 17;
 const byte FIRST_WRIST_CHANNEL = 15;
-const byte servoPins[SERVO_COUNT] = {37, 38};
+const byte servoPins[SERVO_COUNT] = {38, 37};
+const float minAngle[SERVO_COUNT] = {0.0f, 70.0f};
+const float maxAngle[SERVO_COUNT] = {180.0f, 135.0f};
 
 Servo servos[SERVO_COUNT];
 
@@ -33,7 +35,7 @@ float accelLimit[SERVO_COUNT];
 float tauSec[SERVO_COUNT];
 
 const unsigned long WATCHDOG_MS = 1000UL;
-const float NEUTRAL_ANGLE = 0.0f;
+const float NEUTRAL_ANGLE[SERVO_COUNT] = {0.0f, 90.0f};
 
 unsigned long lastPacketMs = 0;
 unsigned long lastLoopMs = 0;
@@ -50,8 +52,8 @@ void setup()
 
   for (byte i = 0; i < SERVO_COUNT; i++)
   {
-    targetAngle[i] = NEUTRAL_ANGLE;
-    currentAngle[i] = NEUTRAL_ANGLE;
+    targetAngle[i] = NEUTRAL_ANGLE[i];
+    currentAngle[i] = NEUTRAL_ANGLE[i];
     velocity[i] = 0.0f;
     speedLimit[i] = 120.0f;
     accelLimit[i] = 600.0f;
@@ -81,7 +83,7 @@ void loop()
   {
     for (byte i = 0; i < SERVO_COUNT; i++)
     {
-      targetAngle[i] = NEUTRAL_ANGLE;
+      targetAngle[i] = NEUTRAL_ANGLE[i];
     }
   }
 
@@ -153,7 +155,7 @@ void parseAngles()
 
   for (byte i = 0; i < SERVO_COUNT; i++)
   {
-    targetAngle[i] = constrain((float)values[4 + FIRST_WRIST_CHANNEL + i], 0.0f, 180.0f);
+    targetAngle[i] = constrain((float)values[4 + FIRST_WRIST_CHANNEL + i], minAngle[i], maxAngle[i]);
     if (!wristActive)
     {
       currentAngle[i] = targetAngle[i];
@@ -220,6 +222,6 @@ void moveServo(byte index, float dt)
     velocity[index] = 0.0f;
   }
 
-  currentAngle[index] = constrain(currentAngle[index] + step, 0.0f, 180.0f);
+  currentAngle[index] = constrain(currentAngle[index] + step, minAngle[index], maxAngle[index]);
   servos[index].write((int)round(currentAngle[index]));
 }

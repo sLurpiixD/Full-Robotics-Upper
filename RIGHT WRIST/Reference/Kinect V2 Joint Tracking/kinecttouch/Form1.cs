@@ -833,6 +833,7 @@ namespace head_control
             _outputEnabled = false;
             chkOutput.Checked = false;
             _angles = IkSolver.NeutralAngles();
+            _angles[(int)ServoIndex.RWristYaw] = RobotConfig.WristYawCenter;
             _serial.EnqueueAngles(_angles, ++_sequence, _scope);
             lblSerialStatus.Text = _serial.Status + " | E-STOP / " + _profile.DisplayName + " neutral";
         }

@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -1234,7 +1234,7 @@ namespace robotics_control
             if (!TryParseOnOff(argument, out on))
                 return "freeze: on|off";
             SetFrozen(on, false);
-            return "freeze " + OnOff(on);
+            return on && _released ? "Freeze unavailable during release" : "freeze " + OnOff(_frozen);
         }
 
         /// <summary>

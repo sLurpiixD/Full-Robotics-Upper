@@ -1,5 +1,11 @@
 # Shared rig handoff
 
+## E-STOP and Freeze fix
+
+A release takes precedence over Freeze. The app blocks automatic neutral commands after a release, and the sketch protects pending detaches and validates lock and neutral frames before applying them. No pin, travel or IK changes.
+
+The offline sketch regression covers all 19 channels, delayed Freeze, malformed commands, repeated release and a narrower re-arm. AVR and physical checks remain pending.
+
 ## 2026-12-12 · Baseline and responsibilities
 
 **Integration lead is @Jiii0.** Assign incoming submissions to @Jiii0 for porting, testing and merge coordination. Have another teammate review changes authored by @Jiii0. The right wrist group supplies wrist code and test cases.

@@ -1,0 +1,139 @@
+﻿Gimbal FK  <->  vector-analysis IK
+links: unit    frame: rotated 23/-37/11 deg, translated    grid: compact
+
+== 0. gimbal FK vs the shipped forward model (tools/math) ==
+  frames compared : 21870
+  worst difference: 5.55e-16  (hand frame left)
+  same chain: this derivation inverts the shipped forward model
+
+== F. split chain vs whole chain ==
+   shoulder(p,y,r) -> elbow(ep,er) -> wrist(wp,wy)  ==  one chain
+
+  cases                                  : 5832
+  joint positions, split vs whole        : 1.78e-15  (hand right)
+  link directions and hand frame         : 1.55e-15
+  shoulder block's forearm vs whole      : 0.00e+00
+  elbow block's pre frame vs whole       : 7.77e-16
+
+  one arm, two compositions, same numbers
+
+== G. the torso frame is the one global reference ==
+
+  1. the frame
+     orthonormal error            : 2.22e-16
+     |det - 1| (right handed)     : 4.44e-16
+     vs ik_calc.torso_axes        : 0.00e+00
+
+  2. move the body, keep the angles
+     frame vs Q * frame           : 2.08e-15
+     worst |angle - swept|        : 5.68e-14
+
+  3. same frame, three chains
+     whole vs split vs shoulder block : 0.00e+00 deg
+
+  one frame, one set of angles, whichever chain built the arm
+
+== S. shoulder block only (pitch, yaw, roll, elbow) ==
+   inputs: shoulder, elbow, wrist points.  Hand not used.
+
+  cases: 2520   time: 2.98 s   (0.8 k cases/s)
+  p   worst 1.71e-13   at p=-60 y=-85 r=-180 ep=5 left
+  y   worst 1.71e-13   at p=-180 y=-85 r=-180 ep=5 right
+  r   worst 2.42e-13   at p=0 y=75 r=90 ep=5 right
+  ep  worst 4.26e-14   at p=-180 y=35 r=-90 ep=125 right
+
+  the shoulder block inverts from three positions
+
+== T. elbow block only (elbow, elbow roll, wrist pitch, wrist yaw) ==
+   inputs: a fixed entry frame.  No shoulder angles anywhere.
+
+  cases: 1176 scored, 882 singular and skipped   time: 1.15 s   (1.0 k cases/s)
+  ep  worst 1.42e-14   at ep=-120 er=-180 wp=-80 wy=-180
+  er  worst 3.27e-13   at ep=120 er=120 wp=-80 wy=180
+  wp  worst 1.14e-13   at ep=-120 er=-180 wp=-80 wy=-120
+  wy  worst 3.41e-13   at ep=120 er=120 wp=-80 wy=-180
+
+  the elbow block inverts from its own two directions
+
+== U. wrist block only (wrist pitch, wrist yaw) ==
+
+  cases: 1295   time: 0.76 s   (1.7 k cases/s)
+  wp  worst 1.71e-13   at wp=-85 wy=0
+  wy  worst 3.98e-13   at wp=85 wy=160
+
+  two joints, two angles, from the hand frame alone
+
+== A. ShoulderRoll: roll held fixed, pitch and yaw swept ==
+   elbow pitch 60 deg so the elbow plane exists; unit links.
+
+  roll   cases  worst |dp|  worst |dy|  worst |dr|  status
+----------------------------------------------------------
+  -135     468    2.84e-13    1.71e-13    2.84e-13  ok
+   -45     468    2.84e-13    1.71e-13    2.84e-13  ok
+    45     468    2.84e-13    1.71e-13    2.84e-13  ok
+   135     468    2.84e-13    1.71e-13    2.27e-13  ok
+
+  worst over every fixed roll: 2.84e-13 deg
+
+== A2. the roll reference: angle vs vector ==
+
+  roll angle, carried vs torso lateral : 1.14e-13 deg apart
+  hinge vector from torso lateral      : |hinge.n| up to 0.996
+  elbow pitch that costs               : up to 18.18 deg
+  |proj_n(lateral)| at yaw = 90        : 4.71e-16
+
+  The angle survives without the carried reference, the hinge
+  direction does not, and at yaw 90 the naive projection vanishes.
+
+== B. where roll stops being observable ==
+   pitch 30, yaw 40, roll 75 fixed; only the bend changes.
+   Last columns: what 1 mm of joint noise does to the roll.
+
+   elbow  bend sine  roll exact  roll +1mm      shift   1/sin
+-------------------------------------------------------------
+     0.5     0.0087     75.0000    87.7294    12.7294   114.6
+     2.0     0.0349     75.0000    78.1495     3.1495    28.7
+     5.0     0.0872     75.0000    76.2761     1.2761    11.5
+     8.0     0.1392     75.0000    75.8109     0.8109     7.2
+    12.0     0.2079     75.0000    75.5527     0.5527     4.8
+    20.0     0.3420     75.0000    75.3458     0.3458     2.9
+    45.0     0.7071     75.0000    75.1707     0.1707     1.4
+    90.0     1.0000     75.0000    75.0947     0.0947     1.0
+   135.0     0.7071     75.0000    75.0760     0.0760     1.4
+   175.0     0.0872     75.0000    75.6175     0.6175    11.5
+   179.0     0.0175     75.0000    78.1099     3.1099    57.3
+
+  The roll error scales with 1/sin(elbow bend), which is why the
+  program holds the roll below an 8 degree bend instead of trusting it.
+
+== C. wrist angles, through the whole chain ==
+   shoulder fixed at p=30 y=40 r=20 ep=70.
+
+  cases               : 5292
+  worst |d elbowRoll| : 7.82e-13
+  worst |d wristPitch| : 2.27e-13
+  worst |d wristYaw|   : 8.53e-13
+
+== D. all seven joints, whole chain (integration) ==
+  cases: 1944   time: 3.69 s   (0.5 k cases/s)
+  p   worst 1.42e-14   at p=-120.0 y=-45.0 r=-120.0 ep=10.0 right
+  y   worst 2.84e-14   at p=-120.0 y=45.0 r=-120.0 ep=10.0 left
+  r   worst 9.95e-14   at p=120.0 y=-45.0 r=120.0 ep=10.0 right
+  ep  worst 2.84e-14   at p=120.0 y=-45.0 r=120.0 ep=150.0 left
+  er  worst 1.14e-13   at p=-120.0 y=0.0 r=120.0 ep=150.0 right
+  wp  worst 5.68e-14   at p=-120.0 y=-45.0 r=0.0 ep=10.0 left
+  wy  worst 1.05e-13   at p=120.0 y=45.0 r=-120.0 ep=10.0 left
+
+== E. the derived expressions, against the gimbal ==
+
+  cases                          : 1458
+  worst |lhs - rhs|  n     : 5.90e-16   n = sigma sin y r + cos y cos p f + cos y sin p u
+  worst |lhs - rhs|  h0    : 8.24e-16   h0 = cos y r - sigma sin y (cos p f + sin p u)
+  worst |lhs - rhs|  cross : 1.26e-15   n x f = sin(ep) hinge
+  worst |lhs - rhs|  proj  : 9.48e-16   proj_n(r) = cos(yaw) h0
+
+  the equations are the gimbal, not an approximation of it
+
+------------------------------------------------------------
+PASS: the IK inverts the gimbal FK to 1e-6 everywhere tested,
+      and the split chains are the whole chain.

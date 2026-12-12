@@ -1,0 +1,12 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"name": "Kinect_Servo_Controller",
+			"path": "../../../../Documents/PlatformIO/Projects/Kinect_Servo_Controller"
+		}
+	],
+	"settings": {}
+}

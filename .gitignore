@@ -1,0 +1,20 @@
+.vs/
+.vscode/
+[Bb]in/
+[Oo]bj/
+.pio/
+__pycache__/
+*.pyc
+*.user
+*.suo
+*.pdb
+*.log
+*.zip
+*.bundle
+Backups/
+.env*
+*.pfx
+*.pem
+*.key
+opencode.json
+/RIGHT WRIST/Lobotics/

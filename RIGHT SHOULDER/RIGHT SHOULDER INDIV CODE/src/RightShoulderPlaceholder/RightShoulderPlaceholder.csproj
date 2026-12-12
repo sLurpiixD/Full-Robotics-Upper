@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="14.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{7A2B4C10-91D4-4F2A-9C3E-5B8D0E6F1A22}</ProjectGuid>
+    <AssemblyName>RightShoulderPlaceholder</AssemblyName>
+    <DemoDefine>DEMO_ALL;DEMO_PLACEHOLDER</DemoDefine>
+    <!-- The placeholder EXE sits one level under bin\Demos and shares the managed
+         and native dependencies with the final build beside it. -->
+    <CopyLocalDependencies>false</CopyLocalDependencies>
+    <OutputType>Exe</OutputType>
+    <OutputPath>..\..\bin\Demos\placeholder\</OutputPath>
+  </PropertyGroup>
+  <Import Project="..\RightShoulder\Common.props" />
+  <PropertyGroup>
+    <ApplicationManifest>..\RightShoulder\app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\RightShoulder\Form1.cs">
+      <Link>Form1.cs</Link>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="..\RightShoulder\Form1.Designer.cs">
+      <Link>Form1.Designer.cs</Link>
+      <DependentUpon>Form1.cs</DependentUpon>
+    </Compile>
+    <Compile Include="..\RightShoulder\Form1.Theme.cs">
+      <Link>Form1.Theme.cs</Link>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="..\RightShoulder\Form1.Cli.cs">
+      <Link>Form1.Cli.cs</Link>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="..\RightShoulder\00_AppPaths.cs"><Link>00_AppPaths.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\00_DemoScope.cs"><Link>00_DemoScope.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\00_RobotConfig.cs"><Link>00_RobotConfig.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\10_BodySnapshot.cs"><Link>10_BodySnapshot.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\11_MainJoints.cs"><Link>11_MainJoints.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\13_FaceSnapshot.cs"><Link>13_FaceSnapshot.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\14_Diagnostics.cs"><Link>14_Diagnostics.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\15_TrackingLog.cs"><Link>15_TrackingLog.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\NeckFrame.cs"><Link>NeckFrame.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\ReferenceFrame.cs"><Link>ReferenceFrame.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\20_ArmGeometry.cs"><Link>20_ArmGeometry.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\21_SerialChain.cs"><Link>21_SerialChain.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\22_RightShoulderSolver.cs"><Link>22_RightShoulderSolver.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\31_SerialLink.cs"><Link>31_SerialLink.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\ArmChannels.cs"><Link>ArmChannels.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\DependencyResolver.cs"><Link>DependencyResolver.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\KinematicsCases.cs"><Link>KinematicsCases.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\MathParameters.cs"><Link>MathParameters.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\Program.cs"><Link>Program.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\StartupCheck.cs"><Link>StartupCheck.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\ThemeComboBox.cs">
+      <Link>ThemeComboBox.cs</Link>
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="..\RightShoulder\UiTheme.cs"><Link>UiTheme.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\SkeletonDisplayConfig.cs"><Link>SkeletonDisplayConfig.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\Skeleton3DView.cs">
+      <Link>Skeleton3DView.cs</Link>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="..\RightShoulder\Skeleton3DView.Designer.cs">
+      <Link>Skeleton3DView.Designer.cs</Link>
+      <DependentUpon>Skeleton3DView.cs</DependentUpon>
+    </Compile>
+    <Compile Include="..\RightShoulder\SkeletonSettingsControl.cs">
+      <Link>SkeletonSettingsControl.cs</Link>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="..\RightShoulder\SkeletonSettingsControl.Designer.cs">
+      <Link>SkeletonSettingsControl.Designer.cs</Link>
+      <DependentUpon>SkeletonSettingsControl.cs</DependentUpon>
+    </Compile>
+    <Compile Include="..\RightShoulder\WindowsCompat.cs"><Link>WindowsCompat.cs</Link></Compile>
+    <Compile Include="..\RightShoulder\individual-parts\RightShoulder\20_RightShoulder-inverse-kinematics.cs">
+      <Link>individual-parts\RightShoulder\20_RightShoulder-inverse-kinematics.cs</Link>
+    </Compile>
+    <Compile Include="..\RightShoulder\individual-parts\RightShoulder\21_RightShoulder-forward-kinematics.cs">
+      <Link>individual-parts\RightShoulder\21_RightShoulder-forward-kinematics.cs</Link>
+    </Compile>
+    <Compile Include="12_PlaceholderKinect.cs" />
+    <Compile Include="12_PlaceholderPoses.cs" />
+    <Compile Include="12_PlaceholderSweeps.cs" />
+    <Compile Include="..\RightShoulder\Properties\AssemblyInfo.cs">
+      <Link>Properties\AssemblyInfo.cs</Link>
+    </Compile>
+    <Compile Include="..\RightShoulder\Properties\Resources.Designer.cs">
+      <Link>Properties\Resources.Designer.cs</Link>
+    </Compile>
+    <Compile Include="..\RightShoulder\Properties\Settings.Designer.cs">
+      <Link>Properties\Settings.Designer.cs</Link>
+    </Compile>
+    <EmbeddedResource Include="..\RightShoulder\Form1.resx">
+      <Link>Form1.resx</Link>
+      <DependentUpon>Form1.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\RightShoulder\SkeletonSettingsControl.resx">
+      <Link>SkeletonSettingsControl.resx</Link>
+      <DependentUpon>SkeletonSettingsControl.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\RightShoulder\Properties\Resources.resx">
+      <Link>Properties\Resources.resx</Link>
+    </EmbeddedResource>
+    <None Include="..\RightShoulder\app.config"><Link>app.config</Link></None>
+    <None Include="..\RightShoulder\app.manifest"><Link>app.manifest</Link></None>
+    <None Include="..\RightShoulder\Properties\Settings.settings"><Link>Properties\Settings.settings</Link></None>
+    <None Include="..\RightShoulder\individual-parts\RightShoulder\README.md"><Link>individual-parts\RightShoulder\README.md</Link></None>
+    <None Include="..\RightShoulder\Resources\angelfuse.PNG"><Link>Resources\angelfuse.PNG</Link></None>
+    <None Include="..\RightShoulder\Resources\gui.png"><Link>Resources\gui.png</Link></None>
+    <None Include="..\RightShoulder\Resources\kinect_skeleton.png"><Link>Resources\kinect_skeleton.png</Link></None>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

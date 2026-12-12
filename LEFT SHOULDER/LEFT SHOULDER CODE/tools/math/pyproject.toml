@@ -1,0 +1,6 @@
+[project]
+name = "kinect-ik-calc"
+version = "0.1.0"
+description = "Deterministic reference implementation of the PIB 4 arm inverse kinematics"
+requires-python = ">=3.11"
+dependencies = ["numpy>=2.0"]

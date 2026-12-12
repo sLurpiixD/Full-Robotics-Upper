@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="14.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{7A2B4C10-91D4-4F2A-9C3E-5B8D0E6F1A22}</ProjectGuid>
+    <AssemblyName>KinectRigPlaceholder</AssemblyName>
+    <DemoDefine>DEMO_ALL;DEMO_PLACEHOLDER</DemoDefine>
+    <!-- The placeholder EXE sits one level under bin\Demos and shares the managed
+         and native dependencies with the final build beside it. -->
+    <CopyLocalDependencies>false</CopyLocalDependencies>
+    <OutputType>Exe</OutputType>
+    <OutputPath>..\..\bin\Demos\placeholder\</OutputPath>
+  </PropertyGroup>
+  <Import Project="..\Rig\Common.props" />
+  <PropertyGroup>
+    <ApplicationManifest>..\Rig\app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Rig\Form1.cs">
+      <Link>Form1.cs</Link>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="..\Rig\Form1.Designer.cs">
+      <Link>Form1.Designer.cs</Link>
+      <DependentUpon>Form1.cs</DependentUpon>
+    </Compile>
+    <Compile Include="..\Rig\Form1.Theme.cs">
+      <Link>Form1.Theme.cs</Link>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="..\Rig\Form1.Cli.cs">
+      <Link>Form1.Cli.cs</Link>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="..\Rig\00_AppPaths.cs"><Link>00_AppPaths.cs</Link></Compile>
+    <Compile Include="..\Rig\00_DemoScope.cs"><Link>00_DemoScope.cs</Link></Compile>
+    <Compile Include="..\Rig\00_RobotConfig.cs"><Link>00_RobotConfig.cs</Link></Compile>
+    <Compile Include="..\Rig\10_BodySnapshot.cs"><Link>10_BodySnapshot.cs</Link></Compile>
+    <Compile Include="..\Rig\11_MainJoints.cs"><Link>11_MainJoints.cs</Link></Compile>
+    <Compile Include="..\Rig\13_FaceSnapshot.cs"><Link>13_FaceSnapshot.cs</Link></Compile>
+    <Compile Include="..\Rig\14_Diagnostics.cs"><Link>14_Diagnostics.cs</Link></Compile>
+    <Compile Include="..\Rig\15_TrackingLog.cs"><Link>15_TrackingLog.cs</Link></Compile>
+    <Compile Include="..\Rig\NeckFrame.cs"><Link>NeckFrame.cs</Link></Compile>
+    <Compile Include="..\Rig\ReferenceFrame.cs"><Link>ReferenceFrame.cs</Link></Compile>
+    <Compile Include="..\Rig\20_ArmGeometry.cs"><Link>20_ArmGeometry.cs</Link></Compile>
+    <Compile Include="..\Rig\21_SerialChain.cs"><Link>21_SerialChain.cs</Link></Compile>
+    <Compile Include="..\Rig\22_RigSolver.cs"><Link>22_RigSolver.cs</Link></Compile>
+    <Compile Include="..\Rig\31_SerialLink.cs"><Link>31_SerialLink.cs</Link></Compile>
+    <Compile Include="..\Rig\ArmChannels.cs"><Link>ArmChannels.cs</Link></Compile>
+    <Compile Include="..\Rig\DependencyResolver.cs"><Link>DependencyResolver.cs</Link></Compile>
+    <Compile Include="..\Rig\KinematicsCases.cs"><Link>KinematicsCases.cs</Link></Compile>
+    <Compile Include="..\Rig\MathParameters.cs"><Link>MathParameters.cs</Link></Compile>
+    <Compile Include="..\Rig\Program.cs"><Link>Program.cs</Link></Compile>
+    <Compile Include="..\Rig\StartupCheck.cs"><Link>StartupCheck.cs</Link></Compile>
+    <Compile Include="..\Rig\ThemeComboBox.cs">
+      <Link>ThemeComboBox.cs</Link>
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="..\Rig\UiTheme.cs"><Link>UiTheme.cs</Link></Compile>
+    <Compile Include="..\Rig\SkeletonDisplayConfig.cs"><Link>SkeletonDisplayConfig.cs</Link></Compile>
+    <Compile Include="..\Rig\Skeleton3DView.cs">
+      <Link>Skeleton3DView.cs</Link>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="..\Rig\Skeleton3DView.Designer.cs">
+      <Link>Skeleton3DView.Designer.cs</Link>
+      <DependentUpon>Skeleton3DView.cs</DependentUpon>
+    </Compile>
+    <Compile Include="..\Rig\SkeletonSettingsControl.cs">
+      <Link>SkeletonSettingsControl.cs</Link>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="..\Rig\SkeletonSettingsControl.Designer.cs">
+      <Link>SkeletonSettingsControl.Designer.cs</Link>
+      <DependentUpon>SkeletonSettingsControl.cs</DependentUpon>
+    </Compile>
+    <Compile Include="..\Rig\WindowsCompat.cs"><Link>WindowsCompat.cs</Link></Compile>
+    <Compile Include="..\Rig\individual-parts\RightShoulder\20_RightShoulder-inverse-kinematics.cs">
+      <Link>individual-parts\RightShoulder\20_RightShoulder-inverse-kinematics.cs</Link>
+    </Compile>
+    <Compile Include="..\Rig\individual-parts\RightShoulder\21_RightShoulder-forward-kinematics.cs">
+      <Link>individual-parts\RightShoulder\21_RightShoulder-forward-kinematics.cs</Link>
+    </Compile>
+    <Compile Include="..\Rig\individual-parts\LeftShoulder\20_LeftShoulder-inverse-kinematics.cs">
+      <Link>individual-parts\LeftShoulder\20_LeftShoulder-inverse-kinematics.cs</Link>
+    </Compile>
+    <Compile Include="..\Rig\individual-parts\LeftShoulder\21_LeftShoulder-forward-kinematics.cs">
+      <Link>individual-parts\LeftShoulder\21_LeftShoulder-forward-kinematics.cs</Link>
+    </Compile>
+    <Compile Include="..\Rig\individual-parts\RightElbow\20_RightElbow-inverse-kinematics.cs">
+      <Link>individual-parts\RightElbow\20_RightElbow-inverse-kinematics.cs</Link>
+    </Compile>
+    <Compile Include="..\Rig\individual-parts\LeftElbow\20_LeftElbow-inverse-kinematics.cs">
+      <Link>individual-parts\LeftElbow\20_LeftElbow-inverse-kinematics.cs</Link>
+    </Compile>
+    <Compile Include="..\Rig\ServoOutputGuard.cs" />
+    <Compile Include="..\Rig\individual-parts\RightWrist\20_RightWrist-inverse-kinematics.cs">
+      <Link>individual-parts\RightWrist\20_RightWrist-inverse-kinematics.cs</Link>
+    </Compile>
+    <Compile Include="..\Rig\individual-parts\LeftWrist\20_LeftWrist-inverse-kinematics.cs">
+      <Link>individual-parts\LeftWrist\20_LeftWrist-inverse-kinematics.cs</Link>
+    </Compile>
+    <Compile Include="..\Rig\individual-parts\Neck\20_Neck-inverse-kinematics.cs">
+      <Link>individual-parts\Neck\20_Neck-inverse-kinematics.cs</Link>
+    </Compile>
+    <Compile Include="12_PlaceholderKinect.cs" />
+    <Compile Include="12_PlaceholderPoses.cs" />
+    <Compile Include="12_PlaceholderSweeps.cs" />
+    <Compile Include="..\Rig\Properties\AssemblyInfo.cs">
+      <Link>Properties\AssemblyInfo.cs</Link>
+    </Compile>
+    <Compile Include="..\Rig\Properties\Resources.Designer.cs">
+      <Link>Properties\Resources.Designer.cs</Link>
+    </Compile>
+    <Compile Include="..\Rig\Properties\Settings.Designer.cs">
+      <Link>Properties\Settings.Designer.cs</Link>
+    </Compile>
+    <EmbeddedResource Include="..\Rig\Form1.resx">
+      <Link>Form1.resx</Link>
+      <DependentUpon>Form1.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\Rig\SkeletonSettingsControl.resx">
+      <Link>SkeletonSettingsControl.resx</Link>
+      <DependentUpon>SkeletonSettingsControl.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\Rig\Properties\Resources.resx">
+      <Link>Properties\Resources.resx</Link>
+    </EmbeddedResource>
+    <None Include="..\Rig\app.config"><Link>app.config</Link></None>
+    <None Include="..\Rig\app.manifest"><Link>app.manifest</Link></None>
+    <None Include="..\Rig\Properties\Settings.settings"><Link>Properties\Settings.settings</Link></None>
+    <None Include="..\Rig\individual-parts\RightShoulder\README.md"><Link>individual-parts\RightShoulder\README.md</Link></None>
+    <None Include="..\Rig\Resources\angelfuse.PNG"><Link>Resources\angelfuse.PNG</Link></None>
+    <None Include="..\Rig\Resources\gui.png"><Link>Resources\gui.png</Link></None>
+    <None Include="..\Rig\Resources\kinect_skeleton.png"><Link>Resources\kinect_skeleton.png</Link></None>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

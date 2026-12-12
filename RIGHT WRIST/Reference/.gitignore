@@ -1,0 +1,7 @@
+/Backups/
+.vs/
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+/opencode.json

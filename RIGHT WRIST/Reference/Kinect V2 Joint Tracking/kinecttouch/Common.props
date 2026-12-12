@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="14.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <TargetFrameworkProfile />
+    <FileAlignment>512</FileAlignment>
+    <RootNamespace>head_control</RootNamespace>
+    <AppDesignerFolder>Properties</AppDesignerFolder>
+    <OutputPath>..\bin\Demos\</OutputPath>
+    <IntermediateOutputPath>obj\$(AssemblyName)\$(Configuration)\</IntermediateOutputPath>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+    <DebugSymbols Condition="'$(Configuration)' == 'Debug'">true</DebugSymbols>
+    <DebugType Condition="'$(Configuration)' == 'Debug'">full</DebugType>
+    <Optimize Condition="'$(Configuration)' == 'Release'">true</Optimize>
+    <DefineConstants Condition="'$(Configuration)' == 'Debug'">DEBUG;TRACE;$(DemoDefine)</DefineConstants>
+    <DefineConstants Condition="'$(Configuration)' != 'Debug'">TRACE;$(DemoDefine)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Emgu.CV">
+      <HintPath>..\Dependencies\Emgu\Emgu.CV.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Emgu.CV.UI">
+      <HintPath>..\Dependencies\Emgu\Emgu.CV.UI.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Emgu.Util">
+      <HintPath>..\Dependencies\Emgu\Emgu.Util.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Microsoft.Kinect, Version=2.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35, processorArchitecture=MSIL" />
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Design" />
+    <Reference Include="System.Management" />
+    <Reference Include="System.Numerics" />
+    <Reference Include="System.Speech" />
+    <Reference Include="System.Web" />
+    <Reference Include="System.Xml.Linq" />
+    <Reference Include="System.Data.DataSetExtensions" />
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.Data" />
+    <Reference Include="System.Deployment" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Xml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Emgu CV 2.4.9 P/Invokes the OpenCV native DLLs by bare name.
+         They must be beside the EXE, not only in the x64 subfolder. -->
+    <Content Include="..\Dependencies\Emgu\x64\*.dll">
+      <Link>%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <PropertyGroup>
+    <PostBuildEvent>if not exist "$(MSBuildProjectDirectory)\..\bin\Demos\NuiDatabase\FaceAlignment.bin" xcopy "C:\Program Files (x86)\Microsoft SDKs\Windows\v8.0\ExtensionSDKs\Microsoft.Kinect.Face\2.0\Redist\CommonConfiguration\x64\NuiDatabase" "$(MSBuildProjectDirectory)\..\bin\Demos\NuiDatabase" /e /y /i /r /q</PostBuildEvent>
+  </PropertyGroup>
+</Project>

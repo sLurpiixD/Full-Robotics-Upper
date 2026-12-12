@@ -1,0 +1,7 @@
+* text=auto
+*.dll binary
+*.bin binary
+*.model binary
+*.wgh binary
+*.png binary
+*.pdf binary

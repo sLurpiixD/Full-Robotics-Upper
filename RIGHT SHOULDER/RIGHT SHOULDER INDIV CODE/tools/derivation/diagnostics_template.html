@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Diagnostics</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: #1e1e1e; color: #f1f1f1; display: flex;
+         flex-direction: column; font-family: Consolas, "Cascadia Mono", monospace;
+         font-size: 12px; }
+  header { padding: 6px 12px; background: #2d2d30; color: #f5a623;
+           font-family: "Segoe UI", sans-serif; font-size: 13px; font-weight: 600;
+           display: flex; align-items: center; gap: 12px; }
+  #build { color: #9a9a9a; font-weight: 400; font-size: 11px; }
+  #bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+         padding: 6px 12px; background: #252526; border-bottom: 1px solid #3f3f46;
+         font-family: "Segoe UI", sans-serif; }
+  #bar label { color: #b0b0b0; font-size: 11px; text-transform: uppercase; }
+  select, button, input { background: #1e1e1e; color: #f1f1f1;
+         border: 1px solid #3f3f46; border-radius: 3px; padding: 2px 6px;
+         font-family: Consolas, monospace; }
+  button { cursor: pointer; background: #333337; }
+  button:hover { background: #3d3d42; }
+  #status { color: #b0b0b0; margin-left: auto; }
+  #mainrow { flex: 1; display: flex; min-height: 0; }
+  #nav { width: 150px; background: #252526; border-right: 1px solid #3f3f46;
+         padding: 8px 0; }
+  #nav div { padding: 6px 12px; cursor: pointer; color: #c0c0c0;
+             font-family: "Segoe UI", sans-serif; font-size: 12px; }
+  #nav div.on { background: #333337; color: #f5a623; border-left: 2px solid #f5a623; }
+  #nav div.off { color: #5a5a5a; cursor: default; }
+  #content { flex: 1; overflow: auto; padding: 8px 14px 30px; min-width: 0; }
+  #tabs { display: flex; gap: 4px; margin-bottom: 8px; }
+  #tabs div { padding: 3px 10px; border: 1px solid #3f3f46; border-radius: 3px;
+              cursor: pointer; color: #b0b0b0;
+              font-family: "Segoe UI", sans-serif; font-size: 11px; }
+  #tabs div.on { background: #333337; color: #f1f1f1; border-color: #f5a623; }
+  table { border-collapse: collapse; margin: 4px 0 12px; }
+  th, td { padding: 1px 8px; text-align: right; white-space: nowrap; }
+  th { color: #9a9a9a; font-weight: 400; border-bottom: 1px solid #3f3f46; }
+  td.rh { color: #9a9a9a; text-align: left; }
+  tr:nth-child(even) td { background: #232326; }
+  .m { color: #f5a623; }
+  h3 { margin: 10px 0 2px; font-family: "Segoe UI", sans-serif;
+       font-size: 12px; font-weight: 600; color: #d0d0d0; }
+  #legend { color: #8a8a8a; font-size: 11px; line-height: 1.6; }
+  .note { color: #8a8a8a; margin: 6px 0; }
+  pre { white-space: pre-wrap; color: #d0d0d0; line-height: 1.35; }
+</style>
+</head>
+<body>
+<header>
+  <span>Diagnostics</span><span id="build"></span>
+  <span id="status">loading</span>
+</header>
+<div id="bar">
+  <label>tests</label>
+  <button id="btnFull">Full test</button>
+  <button id="btnPartial">Partial test</button>
+  <label>capture</label>
+  <input id="seconds" type="number" min="1" max="120" value="10" style="width:64px">
+  <button id="btnCapture">Capture &amp; analyse</button>
+  <label>axes</label><select id="cols"></select>
+  <select id="rows"></select>
+  <span id="pins"></span>
+</div>
+<div id="mainrow">
+  <div id="nav"></div>
+  <div id="content">
+    <div id="tabs"></div>
+    <div id="body"></div>
+    <div id="legend">
+      <span class="m">*</span> banded &nbsp;
+      <span class="m">**</span> guard &nbsp;
+      <span class="m">!</span> held &nbsp;
+      <span class="m">?</span> no row
+    </div>
+  </div>
+</div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const POSE = ['p','y','r','ep','er','wp','wy'];
+const NECK = ['yaw','pitch','roll'];
+const PARTS = {
+  shoulder: { axes: ['p','y','r'], cols: 'p', rows: 'y', channels: [0,1,2],
+              coord: 22, name: 'Shoulder' },
+  elbow:    { axes: ['ep','er'], cols: 'ep', rows: 'er', channels: [3,4],
+              coord: 25, name: 'Elbow' },
+  wrist:    { axes: ['wp','wy'], cols: 'wp', rows: 'wy', channels: [5,6],
+              coord: 28, name: 'Wrist' },
+  neck:     { axes: NECK, cols: 'yaw', rows: 'pitch', channels: 'neck',
+              coord: 31, name: 'Neck' }
+};
+const CHAN_NAME = ['shoulder pitch','shoulder yaw','shoulder roll','elbow pitch',
+                   'elbow roll','wrist pitch','wrist yaw'];
+const NECK_NAME = ['neck yaw','lower right','lower left','upper right','upper left'];
+const MARK = { band: '*', guard: '**', held: '!' };
+const MAXTABLES = 6;
+const el = id => document.getElementById(id);
+const fmtErr = v => v === null || v === undefined ? '--' : v.toExponential(2);
+const fmtCoord = v => v === null || v === undefined ? '--' : v.toFixed(3);
+const median = a => a.length ? a.slice().sort((x,y)=>x-y)[Math.floor((a.length-1)/2)] : 0;
+const p95 = a => a.length ? a.slice().sort((x,y)=>x-y)[Math.min(a.length-1, Math.round(0.95*(a.length-1)))] : 0;
+const mean = a => a.length ? a.reduce((s,v)=>s+v,0)/a.length : 0;
+
+let DATA = { rows: [], meta: {} };
+let state = { part: 'shoulder', tab: 'angle', cols: null, rows: null,
+              mode: 'err', pins: {} };
+
+function embedded() {
+  try { return JSON.parse(el('data').textContent); } catch (e) { return null; }
+}
+
+function load() {
+  fetch('https://diag.local/diagnostics.json?t=' + Date.now())
+    .then(r => r.ok ? r.json() : Promise.reject(r.status))
+    .then(d => boot(d))
+    .catch(() => {
+      const d = embedded();
+      if (d && d.rows && d.rows.length) boot(d);
+      else el('status').textContent = 'no data - run a test, or generate diagnostics.json';
+    });
+}
+
+function boot(d) {
+  DATA = d;
+  const meta = d.meta || {};
+  el('build').textContent = (meta.build || '') +
+    (meta.rows ? '  ' + meta.rows + ' rows' : '');
+  // In-app buttons are only shown when the host can run the test itself.
+  if (!meta.canRun) {
+    el('bar').querySelectorAll('button, input').forEach(n => n.style.display = 'none');
+    el('bar').querySelectorAll('label').forEach(n => n.style.display = 'none');
+  }
+  state.part = (meta.scope && meta.scope.length) ? meta.scope[0] : 'shoulder';
+  state.cols = null; state.rows = null; state.pins = {};
+  buildNav(meta);
+  buildTabs();
+  render();
+}
+
+function buildNav(meta) {
+  const nav = el('nav');
+  nav.innerHTML = '';
+  const scope = meta.scope || Object.keys(PARTS);
+  for (const name of Object.keys(PARTS)) {
+    const d = document.createElement('div');
+    d.textContent = PARTS[name].name;
+    if (scope.length && !scope.includes(name)) {
+      d.className = 'off';
+      d.title = 'excluded in Advanced';
+    } else {
+      if (name === state.part) d.className = 'on';
+      d.onclick = () => { state.part = name; state.cols = null; state.rows = null;
+                          state.pins = {}; buildNav(meta); buildTabs(); render(); };
+    }
+    nav.appendChild(d);
+  }
+  const live = document.createElement('div');
+  live.textContent = 'Live capture';
+  live.className = state.part === 'live' ? 'on' : '';
+  live.onclick = () => { state.part = 'live'; buildNav(meta); buildTabs(); render(); };
+  nav.appendChild(live);
+}
+
+function buildTabs() {
+  const tabs = el('tabs');
+  tabs.innerHTML = '';
+  const list = state.part === 'live' ? ['frames', 'summary']
+                                     : ['angle', 'coordinates', 'stats'];
+  if (!list.includes(state.tab)) state.tab = list[0];
+  for (const t of list) {
+    const d = document.createElement('div');
+    d.textContent = t;
+    if (t === state.tab) d.className = 'on';
+    d.onclick = () => { state.tab = t; buildTabs(); render(); };
+    tabs.appendChild(d);
+  }
+}
+
+function axisValue(row, axis) {
+  if (POSE.includes(axis)) return row[2 + POSE.indexOf(axis)];
+  if (NECK.includes(axis)) return row[9 + NECK.indexOf(axis)];
+  return 0;
+}
+
+function channelsOf(part) {
+  const c = PARTS[part].channels;
+  return c === 'neck' ? [34,35,36,37,38] : c.map(i => 12 + i);
+}
+
+function cellError(row, part) {
+  let best = null;
+  for (const i of channelsOf(part)) {
+    const v = row[i];
+    if (v === null || v === undefined) continue;
+    if (best === null || v > best) best = v;
+  }
+  return best;
+}
+
+function rowsOf(part) {
+  return DATA.rows.filter(r => r[1] !== 'live');
+}
+
+function rowsFor(part, cols, rows, pins) {
+  return rowsOf(part).filter(r => {
+    for (const k in pins) {
+      if (pins[k] === 'all') continue;
+      if (Math.abs(axisValue(r, k) - Number(pins[k])) > 1e-6) return false;
+    }
+    return true;
+  });
+}
+
+function pinAxes(cols, rows) { return PARTS[state.part].axes.filter(a => a !== cols && a !== rows); }
+
+function ensureAxes() {
+  const p = PARTS[state.part];
+  if (!p) return false;
+  if (!state.cols || !p.axes.includes(state.cols)) state.cols = p.cols;
+  if (!state.rows || !p.axes.includes(state.rows)) state.rows = p.rows;
+  return true;
+}
+
+function render() {
+  const body = el('body');
+  body.innerHTML = '';
+  el('status').textContent = (DATA.rows ? DATA.rows.length : 0) + ' rows';
+
+  if (state.part === 'live') { renderLive(body); return; }
+  if (!ensureAxes()) return;
+
+  const p = PARTS[state.part];
+  fillSelect(el('cols'), p.axes, state.cols, v => { state.cols = v; state.pins = {}; render(); });
+  fillSelect(el('rows'), p.axes, state.rows, v => { state.rows = v; state.pins = {}; render(); });
+  fillPins();
+
+  if (state.tab === 'angle' || state.tab === 'coordinates') {
+    renderSlices(body, p);
+  } else {
+    renderStats(body, p);
+  }
+}
+
+function fillSelect(sel, values, current, onChange) {
+  sel.innerHTML = '';
+  for (const v of values) {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = v;
+    if (v === current) o.selected = true;
+    sel.appendChild(o);
+  }
+  sel.onchange = e => onChange(e.target.value);
+}
+
+function fillPins() {
+  const box = el('pins');
+  const axes = pinAxes(state.cols, state.rows);
+  box.innerHTML = '';
+  for (const axis of axes) {
+    const wrap = document.createElement('span');
+    wrap.style.marginRight = '10px';
+    const label = document.createElement('span');
+    label.textContent = axis + ' ';
+    label.style.color = '#9a9a9a';
+    const sel = document.createElement('select');
+    const all = document.createElement('option');
+    all.value = 'all'; all.textContent = 'all';
+    sel.appendChild(all);
+    const values = [...new Set(rowsOf().map(r => axisValue(r, axis)))].sort((a,b)=>a-b);
+    for (const v of values) {
+      const o = document.createElement('option');
+      o.value = String(v); o.textContent = String(v);
+      sel.appendChild(o);
+    }
+    if (state.pins[axis] && state.pins[axis] !== 'all') sel.value = state.pins[axis];
+    sel.onchange = e => { state.pins[axis] = e.target.value; render(); };
+    wrap.appendChild(label); wrap.appendChild(sel);
+    box.appendChild(wrap);
+  }
+}
+
+function renderSlices(body, p) {
+  const pinnedAll = pinAxes(state.cols, state.rows);
+  const rows = rowsFor(state.part, state.cols, state.rows, state.pins);
+  const rest = pinnedAll.filter(k => state.pins[k] === 'all');
+  const groups = new Map();
+  for (const r of rows) {
+    const key = rest.map(k => axisValue(r, k)).join(',');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  }
+  let shown = 0;
+  for (const [key, group] of groups) {
+    const cs = [...new Set(group.map(r => axisValue(r, state.cols)))].sort((a,b)=>a-b);
+    const rs = [...new Set(group.map(r => axisValue(r, state.rows)))].sort((a,b)=>a-b);
+    if (cs.length < 2 || rs.length < 2) continue;
+    if (shown >= MAXTABLES) {
+      const n = document.createElement('div');
+      n.className = 'note';
+      n.textContent = '... ' + (groups.size - shown) + ' more tables; pin another axis';
+      body.appendChild(n);
+      break;
+    }
+    const fixed = pinnedAll.filter(k => state.pins[k] && state.pins[k] !== 'all')
+                           .map(k => k + '=' + state.pins[k]).join(', ');
+    const h = document.createElement('h3');
+    h.textContent = p.name + '  ' + state.cols + ' x ' + state.rows +
+                    (fixed ? '  [' + fixed + ']' : (key ? '  [' + key + ']' : ''));
+    body.appendChild(h);
+    body.appendChild(sliceTable(group, p, cs, rs));
+    shown++;
+  }
+  if (!shown) {
+    const n = document.createElement('div');
+    n.className = 'note';
+    n.textContent = 'no complete ' + state.cols + ' x ' + state.rows +
+                    ' grid in these rows';
+    body.appendChild(n);
+  }
+}
+
+function sliceTable(group, p, cs, rs) {
+  const lookup = new Map();
+  for (const r of group) {
+    const k = axisValue(r, state.cols) + '|' + axisValue(r, state.rows);
+    if (!lookup.has(k)) lookup.set(k, r);
+  }
+  const table = document.createElement('table');
+  const head = document.createElement('tr');
+  head.appendChild(document.createElement('th'));
+  for (const c of cs) {
+    const th = document.createElement('th');
+    th.textContent = state.cols + '=' + c;
+    head.appendChild(th);
+  }
+  table.appendChild(head);
+  for (const r of rs) {
+    const tr = document.createElement('tr');
+    const th = document.createElement('td');
+    th.className = 'rh';
+    th.textContent = state.rows + '=' + r;
+    tr.appendChild(th);
+    for (const c of cs) {
+      const row = lookup.get(c + '|' + r);
+      const td = document.createElement('td');
+      if (!row) {
+        td.innerHTML = '--<span class="m">?</span>';
+      } else if (state.tab === 'angle') {
+        td.innerHTML = fmtErr(cellError(row, state.part)) +
+                       '<span class="m">' + (MARK[row[1]] || '') + '</span>';
+      } else {
+        const base = PARTS[state.part].coord;
+        const at = row[base + ['x','y','z'].indexOf(state.mode)];
+        td.textContent = fmtCoord(at);
+      }
+      tr.appendChild(td);
+    }
+    table.appendChild(tr);
+  }
+  return table;
+}
+
+function renderStats(body, p) {
+  const chans = p.channels === 'neck' ? [0,1,2,3,4] : p.channels;
+  const names = p.channels === 'neck' ? NECK_NAME : p.channels.map(i => CHAN_NAME[i]);
+  const rows = rowsOf(p);
+  const table = document.createElement('table');
+  const head = document.createElement('tr');
+  for (const t of ['channel','mean','median','p95','max','at']) {
+    const th = document.createElement('th'); th.textContent = t; head.appendChild(th);
+  }
+  table.appendChild(head);
+  chans.forEach((ch, i) => {
+    const idx = p.channels === 'neck' ? 34 + ch : 12 + ch;
+    const values = [], cases = [];
+    for (const r of rows) {
+      const v = r[idx];
+      if (v === null || v === undefined) continue;
+      if (r[1] === 'band' || r[1] === 'guard' || r[1] === 'held') continue;
+      values.push(v); cases.push(r[0]);
+    }
+    const worst = values.length ? Math.max(...values) : null;
+    const at = worst === null ? '' : cases[values.indexOf(worst)];
+    const tr = document.createElement('tr');
+    for (const v of [names[i], fmtErr(mean(values)), fmtErr(median(values)),
+                     fmtErr(p95(values)), fmtErr(worst), at]) {
+      const td = document.createElement('td'); td.textContent = v; tr.appendChild(td);
+    }
+    table.appendChild(tr);
+  });
+  body.appendChild(table);
+  const counts = document.createElement('div');
+  counts.className = 'note';
+  const by = {};
+  for (const r of DATA.rows) by[r[1]] = (by[r[1]] || 0) + 1;
+  counts.textContent = Object.entries(by).map(([k,v]) => k + ' ' + v).join('   ');
+  body.appendChild(counts);
+}
+
+function renderLive(body) {
+  const rows = DATA.rows.filter(r => r[1] === 'live');
+  if (!rows.length) {
+    body.innerHTML = '<div class="note">no captured frames - press Capture, or run capture &lt;seconds&gt;</div>';
+    return;
+  }
+  const per = [], ts = [];
+  for (const r of rows) {
+    let best = null;
+    for (let i = 0; i < 7; i++) {
+      const v = r[12 + i];
+      if (v === null || v === undefined) continue;
+      if (best === null || v > best) best = v;
+    }
+    if (best !== null) per.push(best);
+    ts.push(Date.parse(r[0]) || 0);
+  }
+  const table = document.createElement('table');
+  const head = document.createElement('tr');
+  for (const t of ['frames','mean model gap','p95','max']) {
+    const th = document.createElement('th'); th.textContent = t; head.appendChild(th);
+  }
+  table.appendChild(head);
+  const tr = document.createElement('tr');
+  for (const v of [String(rows.length), fmtErr(mean(per)), fmtErr(p95(per)),
+                   fmtErr(per.length ? Math.max(...per) : null)]) {
+    const td = document.createElement('td'); td.textContent = v; tr.appendChild(td);
+  }
+  table.appendChild(tr);
+  body.appendChild(table);
+  const note = document.createElement('div');
+  note.className = 'note';
+  note.textContent = 'every tenth frame, worst channel gap between the loaded model and the compiled modules';
+  body.appendChild(note);
+  const list = document.createElement('table');
+  const lh = document.createElement('tr');
+  for (const t of ['frame','max gap (deg)','worst channel']) {
+    const th = document.createElement('th'); th.textContent = t; lh.appendChild(th);
+  }
+  list.appendChild(lh);
+  rows.forEach((r, n) => {
+    if (n % 10 !== 0) return;
+    let best = -1, at = '';
+    for (let i = 0; i < 7; i++) {
+      const v = r[12 + i];
+      if (v !== null && v !== undefined && v > best) { best = v; at = CHAN_NAME[i]; }
+    }
+    const tr2 = document.createElement('tr');
+    for (const v of [r[0], fmtErr(best < 0 ? null : best), at]) {
+      const td = document.createElement('td'); td.textContent = v; tr2.appendChild(td);
+    }
+    list.appendChild(tr2);
+  });
+  body.appendChild(list);
+}
+
+function send(message) {
+  const text = JSON.stringify(message);
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.postMessage(text);
+    el('status').textContent = 'running ' + message.type + '...';
+  } else {
+    el('status').textContent = 'no host channel - run the command in the terminal';
+  }
+}
+
+el('btnFull').onclick = () => send({ type: 'runFull' });
+el('btnPartial').onclick = () => send({ type: 'runPartial' });
+el('btnCapture').onclick = () => send({ type: 'capture',
+                                        seconds: Number(el('seconds').value) || 10 });
+window.chrome && window.chrome.webview &&
+  window.chrome.webview.addEventListener('message', e => {
+    let m = e.data;
+    try { m = typeof m === 'string' ? JSON.parse(m) : m; } catch (err) { return; }
+    if (m && m.type === 'done') { el('status').textContent = m.text || 'done'; load(); }
+    if (m && m.type === 'error') el('status').textContent = m.text || 'error';
+  });
+
+load();
+</script>
+</body>
+</html>

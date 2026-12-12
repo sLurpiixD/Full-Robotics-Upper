@@ -1,0 +1,64 @@
+            // j - ideal, up + out, roll 0
+            new Vector3[]
+            {
+                new Vector3(0.000f, 0.000f, 0.000f), new Vector3(0.000f, 0.070f, 0.000f), new Vector3(0.000f, 0.210f, 0.000f), new Vector3(-0.180f, 0.000f, 0.000f),
+                new Vector3(-0.378f, 0.140f, -0.140f), new Vector3(-0.508f, 0.362f, -0.102f), new Vector3(-0.553f, 0.439f, -0.089f), new Vector3(0.180f, 0.000f, 0.000f),
+                new Vector3(0.378f, 0.140f, -0.140f), new Vector3(0.508f, 0.362f, -0.102f), new Vector3(0.553f, 0.439f, -0.089f), new Vector3(0.000f, -0.200f, 0.000f),
+                new Vector3(-0.588f, 0.498f, -0.078f), new Vector3(-0.518f, 0.464f, -0.114f), new Vector3(0.588f, 0.498f, -0.078f), new Vector3(0.588f, 0.414f, -0.064f),
+            },
+            // k - ideal, up + in, roll 0
+            new Vector3[]
+            {
+                new Vector3(0.000f, 0.000f, 0.000f), new Vector3(0.000f, 0.070f, 0.000f), new Vector3(0.000f, 0.210f, 0.000f), new Vector3(-0.180f, 0.000f, 0.000f),
+                new Vector3(0.018f, 0.140f, -0.140f), new Vector3(0.148f, 0.362f, -0.102f), new Vector3(0.193f, 0.439f, -0.089f), new Vector3(0.180f, 0.000f, 0.000f),
+                new Vector3(-0.018f, 0.140f, -0.140f), new Vector3(-0.148f, 0.362f, -0.102f), new Vector3(-0.193f, 0.439f, -0.089f), new Vector3(0.000f, -0.200f, 0.000f),
+                new Vector3(0.228f, 0.498f, -0.078f), new Vector3(0.228f, 0.414f, -0.064f), new Vector3(-0.228f, 0.498f, -0.078f), new Vector3(-0.158f, 0.464f, -0.114f),
+            },
+            // l - ideal, down + out, roll 0
+            new Vector3[]
+            {
+                new Vector3(0.000f, 0.000f, 0.000f), new Vector3(0.000f, 0.070f, 0.000f), new Vector3(0.000f, 0.210f, 0.000f), new Vector3(-0.180f, 0.000f, 0.000f),
+                new Vector3(-0.378f, -0.140f, -0.140f), new Vector3(-0.508f, -0.102f, -0.362f), new Vector3(-0.553f, -0.089f, -0.439f), new Vector3(0.180f, 0.000f, 0.000f),
+                new Vector3(0.378f, -0.140f, -0.140f), new Vector3(0.508f, -0.102f, -0.362f), new Vector3(0.553f, -0.089f, -0.439f), new Vector3(0.000f, -0.200f, 0.000f),
+                new Vector3(-0.588f, -0.078f, -0.498f), new Vector3(-0.518f, -0.114f, -0.464f), new Vector3(0.588f, -0.078f, -0.498f), new Vector3(0.588f, -0.064f, -0.414f),
+            },
+            // m - ideal, down + in, roll 0
+            new Vector3[]
+            {
+                new Vector3(0.000f, 0.000f, 0.000f), new Vector3(0.000f, 0.070f, 0.000f), new Vector3(0.000f, 0.210f, 0.000f), new Vector3(-0.180f, 0.000f, 0.000f),
+                new Vector3(0.018f, -0.140f, -0.140f), new Vector3(0.148f, -0.102f, -0.362f), new Vector3(0.193f, -0.089f, -0.439f), new Vector3(0.180f, 0.000f, 0.000f),
+                new Vector3(-0.018f, -0.140f, -0.140f), new Vector3(-0.148f, -0.102f, -0.362f), new Vector3(-0.193f, -0.089f, -0.439f), new Vector3(0.000f, -0.200f, 0.000f),
+                new Vector3(0.228f, -0.078f, -0.498f), new Vector3(0.228f, -0.064f, -0.414f), new Vector3(-0.228f, -0.078f, -0.498f), new Vector3(-0.158f, -0.114f, -0.464f),
+            },
+            // n - ideal, level out, roll 0
+            new Vector3[]
+            {
+                new Vector3(0.000f, 0.000f, 0.000f), new Vector3(0.000f, 0.070f, 0.000f), new Vector3(0.000f, 0.210f, 0.000f), new Vector3(-0.180f, 0.000f, 0.000f),
+                new Vector3(-0.443f, 0.000f, -0.096f), new Vector3(-0.616f, 0.184f, -0.159f), new Vector3(-0.676f, 0.247f, -0.180f), new Vector3(0.180f, 0.000f, 0.000f),
+                new Vector3(0.443f, 0.000f, -0.096f), new Vector3(0.616f, 0.184f, -0.159f), new Vector3(0.676f, 0.247f, -0.180f), new Vector3(0.000f, -0.200f, 0.000f),
+                new Vector3(-0.722f, 0.297f, -0.197f), new Vector3(-0.659f, 0.247f, -0.227f), new Vector3(0.722f, 0.297f, -0.197f), new Vector3(0.693f, 0.247f, -0.133f),
+            },
+            // o - ideal, level forward, roll 0
+            new Vector3[]
+            {
+                new Vector3(0.000f, 0.000f, 0.000f), new Vector3(0.000f, 0.070f, 0.000f), new Vector3(0.000f, 0.210f, 0.000f), new Vector3(-0.180f, 0.000f, 0.000f),
+                new Vector3(-0.180f, 0.000f, -0.280f), new Vector3(-0.180f, 0.184f, -0.464f), new Vector3(-0.180f, 0.247f, -0.527f), new Vector3(0.180f, 0.000f, 0.000f),
+                new Vector3(0.180f, 0.000f, -0.280f), new Vector3(0.180f, 0.184f, -0.464f), new Vector3(0.180f, 0.247f, -0.527f), new Vector3(0.000f, -0.200f, 0.000f),
+                new Vector3(-0.180f, 0.297f, -0.577f), new Vector3(-0.130f, 0.247f, -0.527f), new Vector3(0.180f, 0.297f, -0.577f), new Vector3(0.230f, 0.247f, -0.527f),
+            },
+            // p - ideal, up + back, roll 0
+            new Vector3[]
+            {
+                new Vector3(0.000f, 0.000f, 0.000f), new Vector3(0.000f, 0.070f, 0.000f), new Vector3(0.000f, 0.210f, 0.000f), new Vector3(-0.180f, 0.000f, 0.000f),
+                new Vector3(-0.378f, 0.140f, 0.140f), new Vector3(-0.508f, 0.102f, 0.362f), new Vector3(-0.553f, 0.089f, 0.439f), new Vector3(0.180f, 0.000f, 0.000f),
+                new Vector3(0.378f, 0.140f, 0.140f), new Vector3(0.508f, 0.102f, 0.362f), new Vector3(0.553f, 0.089f, 0.439f), new Vector3(0.000f, -0.200f, 0.000f),
+                new Vector3(-0.588f, 0.078f, 0.498f), new Vector3(-0.518f, 0.114f, 0.464f), new Vector3(0.588f, 0.078f, 0.498f), new Vector3(0.588f, 0.064f, 0.414f),
+            },
+            // q - ideal, down + back, roll 0
+            new Vector3[]
+            {
+                new Vector3(0.000f, 0.000f, 0.000f), new Vector3(0.000f, 0.070f, 0.000f), new Vector3(0.000f, 0.210f, 0.000f), new Vector3(-0.180f, 0.000f, 0.000f),
+                new Vector3(-0.378f, -0.140f, 0.140f), new Vector3(-0.508f, -0.362f, 0.102f), new Vector3(-0.553f, -0.439f, 0.089f), new Vector3(0.180f, 0.000f, 0.000f),
+                new Vector3(0.378f, -0.140f, 0.140f), new Vector3(0.508f, -0.362f, 0.102f), new Vector3(0.553f, -0.439f, 0.089f), new Vector3(0.000f, -0.200f, 0.000f),
+                new Vector3(-0.588f, -0.498f, 0.078f), new Vector3(-0.518f, -0.464f, 0.114f), new Vector3(0.588f, -0.498f, 0.078f), new Vector3(0.588f, -0.414f, 0.064f),
+            },

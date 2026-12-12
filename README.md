@@ -38,3 +38,7 @@ The integration team maintains [the compiled modules](INTEGRATED%20RIG/src/Rig/i
 Read [the integration checklist](CONTRIBUTING.md) and [AI instructions](AGENTS.md). Open [KinectRig.sln](INTEGRATED%20RIG/KinectRig.sln) with Visual Studio, .NET desktop development and the .NET Framework 4.8 targeting pack. See the [operator guide](INTEGRATED%20RIG/README.md) for preview setup.
 
 Use pull requests and one teammate review. Folder assignments and checks guide the team. They do not prevent direct pushes on the current private plan.
+
+## Left Elbow submissions from a separate repository
+
+This repository is the central project. The right wrist group maintains its wrist code. A separately assigned integrator handles the combined robot. Left Elbow can submit their [existing integrated solver](https://github.com/KillWasHere/robotics-kinect-rig) through [the one-way import guide](LEFT%20ELBOW/Incoming/README.md). The incoming copy is for review only. Pull approved changes from this repository. Never mirror the repositories.

@@ -12,3 +12,7 @@
 ## Next integration
 
 Append the date, PR, assigned integrator, group handoff, port commit, affected channels, expected versus observed values, build and preview results, hardware authorization if applicable, unresolved issues and reviewer. Distinguish a submitted change from a merged and tested port.
+
+## 2026-12-12 · Left Elbow candidate only
+
+See [the submission handoff](../LEFT%20ELBOW/HANDOFF.md). The incoming file is outside both projects. A disposable copy compiled with the candidate substituted. No live solver, profile, shared caller or firmware change was made. Integration lead and reviewer are unassigned.

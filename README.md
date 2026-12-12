@@ -1,28 +1,32 @@
 # Full Robotics Upper
 
-Seven groups share one Kinect v2 solution and one 19-channel Arduino Mega controller. **Open [KinectRig.sln](INTEGRATED%20RIG/KinectRig.sln)** in Visual Studio with .NET desktop development and the .NET Framework 4.8 targeting pack. Build the Debug configuration. See the [operator guide](INTEGRATED%20RIG/README.md) for the synthetic preview and live setup.
+Seven groups share one Kinect v2 solution and one 19-channel Arduino Mega controller. **Each group submits its own code. The integration team ports the change into the shared robot and tests it before merging.**
 
-## Where to edit
+## Submit a change in Visual Studio
 
-Open [the integrated modules](INTEGRATED%20RIG/src/Rig/individual-parts) and choose your folder. The separate top-level submissions are reference snapshots. Changes there do not reach the integrated build. The original nested wrist repository stays local, with its source copied into RIGHT WRIST/Reference.
+1. Accept the repository invite. Clone once into a short folder such as `C:\Rig`. Before each task, switch to `main`, pull, then create a branch using the examples below.
+2. Edit your standalone folder. If your group has its own project elsewhere, copy only the changed source and required assets into the existing folder. Keep its current layout. Leave out ZIPs, backups, generated binaries and nested Git repositories.
+3. Test your part. In Git Changes, inspect the diff, stage the intended files, commit and push your branch. Open a **draft pull request** to `main` and fill in the template. Request review from @sLurpiixD.
+4. The integration team adds the port to the same branch. Coordinate before editing it again. Once merged, switch to `main` and pull. Start each new task on a fresh branch.
 
-| Group | Folder | Example branch |
-| --- | --- | --- |
-| Right wrist | RightWrist | right-wrist/thumb-tracking |
-| Right elbow | RightElbow | right-elbow/roll |
-| Right shoulder | RightShoulder | right-shoulder/pitch |
-| Left wrist | LeftWrist | left-wrist/yaw |
-| Left elbow | LeftElbow | left-elbow/flexion |
-| Left shoulder | LeftShoulder | left-shoulder/roll |
-| Whole neck | Neck | neck/head-mix |
+## Group responsibilities
 
-## Work together in Visual Studio
+| Group | Standalone submission folder | Integrated module | Branch example |
+| --- | --- | --- | --- |
+| Right wrist | `RIGHT WRIST/Reference` | RightWrist | right-wrist/thumb-tracking |
+| Right elbow | `RIGHT ELBOW` | RightElbow | right-elbow/roll |
+| Right shoulder | `RIGHT SHOULDER` | RightShoulder | right-shoulder/pitch |
+| Left wrist | `LEFT WRIST` | LeftWrist | left-wrist/yaw |
+| Left elbow | `LEFT ELBOW` | LeftElbow | left-elbow/flexion |
+| Left shoulder | `LEFT SHOULDER` | LeftShoulder | left-shoulder/roll |
+| Whole neck | `WHOLE NECK` | Neck | neck/head-mix |
 
-1. Accept the invitation and clone this repository once into a short path such as C:\Rig. Open the integrated solution.
-2. Switch to main and pull. Create a new branch from main for each change. Use a unique name if two people work on the same part.
-3. Edit your module. Coordinate changes to shared tracking, Form1, project files, the seed profile or firmware with the other groups first. Keep channel order, limits and pins consistent across C# and firmware.
-4. Build both projects and check the synthetic preview. Record what you tested. Hardware tests require explicit authorization. Verify the right arm first.
-5. In Git Changes, review the diff, stage only your files, commit staged changes and push the branch. On GitHub open a pull request into main. Ask a teammate to review and merge it.
-6. After merging, everyone switches to main and pulls. If still working on a branch, commit your work first, fetch and merge origin/main into your branch. Resolve conflicts together and rebuild before pushing.
+The integration team maintains [the compiled modules](INTEGRATED%20RIG/src/Rig/individual-parts), the shared UI, tracking, servo profile and firmware. The separate local `RIGHT WRIST/Lobotics` repository is ignored here.
 
-A push to a branch leaves main unchanged. When two groups change different folders, Git can usually combine their work automatically. Never force-push main or replace the project with a ZIP.
+**Example.** If Right Elbow submits a new angle formula in `RIGHT ELBOW`, the robot still uses the old formula until the integrator ports it to `RightElbow`. Supply one sample pose and expected angle so both versions can be compared.
+
+## Review and build
+
+Read [the integration checklist](CONTRIBUTING.md) and [AI instructions](AGENTS.md). Open [KinectRig.sln](INTEGRATED%20RIG/KinectRig.sln) with Visual Studio, .NET desktop development and the .NET Framework 4.8 targeting pack. See the [operator guide](INTEGRATED%20RIG/README.md) for preview setup.
+
+Use pull requests and one teammate review. Folder assignments and checks guide the team. They do not prevent direct pushes on the current private plan.

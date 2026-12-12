@@ -1,0 +1,38 @@
+name: Integrated rig
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build both KinectRig projects
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check submission paths
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $paths = git diff --name-only --no-renames HEAD^1 HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot compare PR merge with base' }
+          & ./.github/Check-Ports.ps1 -Paths @($paths)
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compile the integrated solution
+        shell: pwsh
+        working-directory: INTEGRATED RIG
+        run: |
+          msbuild KinectRig.sln /m:1 /p:Configuration=Debug /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($file in 'bin/Demos/KinectRig.exe','bin/Demos/placeholder/KinectRigPlaceholder.exe') {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
+          }

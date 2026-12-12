@@ -1,11 +1,20 @@
 ## Group and change
 
-Which part changed, and what should the operator see?
+Group, standalone folder, changed file and function, and intended behavior
 
-## Verification
+## Example for the integrator
 
-- [ ] Both integrated Debug projects built
-- [ ] Synthetic preview checked, with results below
-- [ ] Shared files, servo mapping or firmware changes called out
+- Input joints or pose, coordinate frame and units
+- Expected angle or output and acceptable tolerance
+- Neutral, direction, limits and behavior on tracking loss
+- New dependencies, pin changes or firmware effects
+- Standalone test result and anything untested
 
-Describe any untested behavior and whether hardware was used.
+## Integration review
+
+- [ ] Port committed to the matching integrated module, or reason no port is needed explained
+- [ ] Both integrated Debug executables built
+- [ ] Synthetic preview and sample pose compared, with results below
+- [ ] Shared controls and unrelated channels reviewed
+- [ ] Hardware use and remaining limitations documented
+- [ ] Teammate reviewed the final changes

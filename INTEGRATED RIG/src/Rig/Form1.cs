@@ -1422,6 +1422,12 @@ public partial class Form1 : Form
         /// </summary>
         internal void SetFrozen(bool frozen, bool fromOperator)
         {
+            if (_released && frozen)
+            {
+                if (fromOperator)
+                    NotifyOperator("Freeze unavailable during release");
+                return;
+            }
             if (_frozen == frozen)
                 return;
 
@@ -5722,9 +5728,13 @@ public partial class Form1 : Form
         {
             _autoNeutral = true;
             ParkNeutralPose();
-            _serial.EnqueueNeutralAndRelease(RobotConfig.Servos, _profile);
+            // Repeating E-STOP must never attach a channel that already detached.
+            if (_released)
+                _serial.EnqueueRelease();
+            else
+                _serial.EnqueueNeutralAndRelease(RobotConfig.Servos, _profile);
             _released = true;
-            lblSerialStatus.Text = _serial.Status + " | " + reason + " - released";
+            lblSerialStatus.Text = _serial.Status + " | " + reason + " - release requested";
         }
 
         /// <summary>
@@ -5748,6 +5758,8 @@ public partial class Form1 : Form
         private void ParkAndNeutral(string reason)
         {
             ParkNeutralPose();
+            if (_released)
+                return;
             // Each channel's Servo neutral angle, a raw servo degree: the sketch
             // clamps it to the channel's soft travel and parks through the normal
             // ramp, then holds that channel until its next angle frame. Only the
@@ -5833,7 +5845,7 @@ public partial class Form1 : Form
             // Only while output is off. The neutral frame parks every masked
             // channel, so applying a config must never send it mid-motion; it is
             // only here to keep the board's own park degree current.
-            if (!_outputEnabled)
+            if (!_outputEnabled && !_released)
                 _serial.EnqueueNeutral(RobotConfig.Servos, _profile);
             lblSerialStatus.Text = _serial.Status + " | config sent";
         }
@@ -5953,7 +5965,7 @@ public partial class Form1 : Form
                 SyncServoGrid();
                 StyleDataGridColumns();
                 _serial.EnqueueConfig(RobotConfig.Servos);
-                if (!_outputEnabled)
+                if (!_outputEnabled && !_released)
                     _serial.EnqueueNeutral(RobotConfig.Servos, _profile);
             }
             SetCalibrationStatus(message);

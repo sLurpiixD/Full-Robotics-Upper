@@ -347,8 +347,40 @@ void readSerial()
   }
 }
 
+// Lock and reference frames can resume motion. Reject missing fields, junk,
+// extra values and truncated delimiters before changing any board state.
+bool readUnsignedFields(const char* p, long* values, byte count)
+{
+  for (byte i = 0; i < count; ++i)
+  {
+    if (*p < '0' || *p > '9')
+      return false;
+    long value = 0;
+    while (*p >= '0' && *p <= '9')
+    {
+      value = value * 10 + (*p++ - '0');
+      if (value > 65535L)
+        return false;
+    }
+    values[i] = value;
+    if (*p++ != (i + 1 == count ? '>' : ','))
+      return false;
+  }
+  return *p == '\0';
+}
+
 void parseLine(char* buffer)
 {
+  if (strncmp(buffer, "<L,", 3) == 0)
+  {
+    parseLock(buffer + 3);
+    return;
+  }
+  if (strncmp(buffer, "<R,", 3) == 0)
+  {
+    parseReference(buffer + 3);
+    return;
+  }
   char* token = strtok(buffer, ",");
   if (token == NULL)
     return;
@@ -359,10 +391,6 @@ void parseLine(char* buffer)
     parseConfig();
   else if (strcmp(token, "<S") == 0)
     parseSafety();
-  else if (strcmp(token, "<L") == 0)
-    parseLock();
-  else if (strcmp(token, "<R") == 0)
-    parseReference();
   else if (strcmp(token, "<X") == 0)
     parseRelease();
 }
@@ -408,7 +436,7 @@ void parseAngles()
 
   for (byte i = 0; i < SERVO_COUNT; i++)
   {
-    if (activeMask & (1UL << i))
+    if ((activeMask & (1UL << i)) && !releaseAfterPark[i])
     {
       // A real angle frame ends a neutral hold, and cancels a park that is
       // still ramping.
@@ -492,19 +520,15 @@ void parseSafety()
   watchdogMs = (unsigned long)constrain(values[2], 200, 5000);
 }
 
-void parseLock()
+void parseLock(const char* fields)
 {
-  // LOCK, checksum. 1 holds every channel exactly where it is; 0 resumes.
-  long values[2];
-  int count = 0;
-  char* token;
-  while ((token = strtok(NULL, ",")) != NULL && count < 2)
-    values[count++] = atol(token);
-
-  if (count != 2)
+  // <X> disarms immediately. A late Freeze must never cancel its detach.
+  if (!neutralApplied)
     return;
 
-  if ((values[0] & 0xFF) != values[1])
+  // LOCK, checksum. 1 holds every channel exactly where it is; 0 resumes.
+  long values[2];
+  if (!readUnsignedFields(fields, values, 2) || values[0] > 1 || values[0] != values[1])
     return;
 
   bool lock = values[0] != 0;
@@ -514,10 +538,11 @@ void parseLock()
   servoLock = lock;
   if (lock)
   {
-    // Hold where each channel is right now, including one that was mid-park:
-    // the lock means this pose, not a pose that was still being reached.
+    // A narrower re-arm can leave other channels finishing their release.
     for (byte i = 0; i < SERVO_COUNT; i++)
     {
+      if (releaseAfterPark[i])
+        continue;
       targetAngle[i] = currentAngle[i];
       velocity[i] = 0.0f;
       parking[i] = false;
@@ -530,7 +555,7 @@ void parseLock()
   }
 }
 
-void parseReference()
+void parseReference(const char* fields)
 {
   // MASKLO, MASKHI, N degrees for every servo, then the checksum. This is the
   // frame that arms the board: the config has taught it the limits, and the
@@ -539,20 +564,12 @@ void parseReference()
   if (!configReceived)
     return;
 
-  // The neutral frame is the E-STOP and the launch pose: it always wins, even
-  // over a freeze.
-  servoLock = false;
-
   long values[SERVO_COUNT + 3];
-  int count = 0;
-  char* token;
-  while ((token = strtok(NULL, ",")) != NULL && count < SERVO_COUNT + 3)
-  {
-    values[count++] = atol(token);
-  }
-
-  if (count != SERVO_COUNT + 3)
+  if (!readUnsignedFields(fields, values, SERVO_COUNT + 3) || values[1] > 7)
     return;
+  for (byte i = 0; i < SERVO_COUNT; ++i)
+    if (values[i + 2] > 180)
+      return;
 
   long checksum = 0;
   for (int i = 0; i < SERVO_COUNT + 2; i++)
@@ -568,6 +585,8 @@ void parseReference()
   if (mask == 0)
     return;
 
+  // Only a fully validated neutral frame can override Freeze.
+  servoLock = false;
   activeMask = mask;
   for (byte i = 0; i < SERVO_COUNT; i++)
   {
@@ -630,7 +649,7 @@ void detachServo(byte index)
   velocity[index] = 0.0f;
 }
 
-/// Parks the mask and detaches every masked channel as it arrives - the safe
+/// Parks all attached channels and detaches each as it arrives - the safe
 /// release before the laptop or the servo supply is switched off. The board
 /// does this on its own, so closing the application does not have to wait for
 /// the park to finish.

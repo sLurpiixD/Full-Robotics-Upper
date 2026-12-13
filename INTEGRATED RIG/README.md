@@ -80,6 +80,12 @@ The Kinect is connected explicitly: open **Kinect Config** and click
 always opens with angle output off. **Ready** arms the mask; **Pause** parks and
 holds torque; **E-STOP** parks and releases.
 
+E-STOP requests a controlled return to neutral followed by pulse detachment.
+That takes time and does not cut electrical power. Freeze is unavailable
+after release. Pause, config changes and repeated E-STOP commands leave
+output off. Ready or explicitly enabling output can re-arm the rig.
+The release protection requires the updated Mega sketch as well as the app.
+
 Placeholder:
 
 ```

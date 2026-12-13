@@ -493,13 +493,13 @@ namespace robotics_control
             bool selected = tabs.SelectedIndex == index;
             Rectangle bounds = tabs.GetTabRect(index);
 
-            Color fillTop = selected ? p.Accent : (index == 2 ? Color.FromArgb(10, 16, 26) : p.Surface);
-            Color fillBot = selected ? p.SurfaceAlt : (index == 2 ? Color.FromArgb(14, 24, 38) : p.Chrome);
+            Color fillTop = selected ? p.Accent : p.Surface;
+            Color fillBot = selected ? p.SurfaceAlt : p.Chrome;
             using (LinearGradientBrush fill = new LinearGradientBrush(
                 bounds, fillTop, fillBot, LinearGradientMode.Vertical))
                 graphics.FillRectangle(fill, bounds);
 
-            using (Pen hairline = new Pen(selected ? Color.White : p.Divider, selected ? 2f : 1f))
+            using (Pen hairline = new Pen(selected ? p.Accent : p.Divider, selected ? 2f : 1f))
                 graphics.DrawRectangle(hairline, bounds.Left, bounds.Top,
                     Math.Max(1, bounds.Width - 2), Math.Max(1, bounds.Height - 2));
 
@@ -512,7 +512,7 @@ namespace robotics_control
                                     TextFormatFlags.NoPrefix;
             TextRenderer.DrawText(graphics, tabs.TabPages[index].Text,
                                   tabs.Font, textBounds,
-                                  p.Text, flags);
+                                  selected ? p.Text : p.TextMuted, flags);
 
             if (selected && tabs.Focused)
                 ControlPaint.DrawFocusRectangle(graphics, textBounds,

@@ -25,23 +25,23 @@
 
   <ItemGroup>
     <Reference Include="Emgu.CV">
-      <HintPath>..\..\Dependencies\Emgu\Emgu.CV.dll</HintPath>
+      <HintPath>..\..\..\..\RIGHT SHOULDER INDIV CODE\Dependencies\Emgu\Emgu.CV.dll</HintPath>
       <Private>$(CopyLocalDependencies)</Private>
     </Reference>
     <Reference Include="Emgu.CV.UI">
-      <HintPath>..\..\Dependencies\Emgu\Emgu.CV.UI.dll</HintPath>
+      <HintPath>..\..\..\..\RIGHT SHOULDER INDIV CODE\Dependencies\Emgu\Emgu.CV.UI.dll</HintPath>
       <Private>$(CopyLocalDependencies)</Private>
     </Reference>
     <Reference Include="Emgu.Util">
-      <HintPath>..\..\Dependencies\Emgu\Emgu.Util.dll</HintPath>
+      <HintPath>..\..\..\..\RIGHT SHOULDER INDIV CODE\Dependencies\Emgu\Emgu.Util.dll</HintPath>
       <Private>$(CopyLocalDependencies)</Private>
     </Reference>
     <Reference Include="Microsoft.Kinect, Version=2.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35, processorArchitecture=MSIL">
-      <HintPath>..\..\Dependencies\Kinect\Microsoft.Kinect.dll</HintPath>
+      <HintPath>..\..\..\..\RIGHT SHOULDER INDIV CODE\Dependencies\Kinect\Microsoft.Kinect.dll</HintPath>
       <Private>$(CopyLocalDependencies)</Private>
     </Reference>
     <Reference Include="Microsoft.Kinect.Face">
-      <HintPath>..\..\Dependencies\Kinect\Microsoft.Kinect.Face.dll</HintPath>
+      <HintPath>..\..\..\..\RIGHT SHOULDER INDIV CODE\Dependencies\Kinect\Microsoft.Kinect.Face.dll</HintPath>
       <Private>$(CopyLocalDependencies)</Private>
     </Reference>
     <Reference Include="System" />
@@ -59,7 +59,7 @@
   <ItemGroup>
     <!-- Emgu CV 2.4.9 P/Invokes the OpenCV native DLLs by bare name, so they must
          sit beside the EXE and not only in the x64 subfolder. -->
-    <Content Include="..\..\Dependencies\Emgu\x64\*.dll" Condition="'$(CopyLocalDependencies)' == 'true'">
+    <Content Include="..\..\..\..\RIGHT SHOULDER INDIV CODE\Dependencies\Emgu\x64\*.dll" Condition="'$(CopyLocalDependencies)' == 'true'">
       <Link>%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

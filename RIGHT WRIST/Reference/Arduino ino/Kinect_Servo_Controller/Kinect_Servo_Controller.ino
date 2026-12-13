@@ -25,6 +25,28 @@ const byte servoPins[SERVO_COUNT] = {38, 37};
 const float minAngle[SERVO_COUNT] = {0.0f, 70.0f};
 const float maxAngle[SERVO_COUNT] = {180.0f, 135.0f};
 
+// Right wrist pitch only: emulate 16:16 angular travel using 26:16 gears.
+const byte PITCH_INDEX = 0; // Wire channel 15, Mega D38.
+const float PITCH_DRIVER_TEETH = 26.0f;
+const float PITCH_DRIVEN_TEETH = 16.0f;
+const float PITCH_TARGET_RATIO = 16.0f / 16.0f;
+const float PITCH_GEAR_FACTOR = PITCH_TARGET_RATIO * PITCH_DRIVEN_TEETH / PITCH_DRIVER_TEETH;
+// Calibrated 1:1 reference: adjust these separately if the straight pose shifts.
+const float PITCH_COMMAND_CENTER = 90.0f;
+const float PITCH_SERVO_CENTER = 90.0f;
+
+// Keep targets and smoothing in logical joint-command degrees.
+// Convert only at the hardware boundary, including first attach and watchdog motion.
+float servoOutputAngle(byte index, float logicalAngle)
+{
+  if (index != PITCH_INDEX)
+    return logicalAngle;
+
+  float servoAngle = PITCH_SERVO_CENTER +
+    (logicalAngle - PITCH_COMMAND_CENTER) * PITCH_GEAR_FACTOR;
+  return constrain(servoAngle, 15.0f, 165.0f);
+}
+
 Servo servos[SERVO_COUNT];
 
 float targetAngle[SERVO_COUNT];
@@ -159,7 +181,7 @@ void parseAngles()
     if (!wristActive)
     {
       currentAngle[i] = targetAngle[i];
-      servos[i].write((int)currentAngle[i]);
+      servos[i].write((int)round(servoOutputAngle(i, currentAngle[i])));
       servos[i].attach(servoPins[i]);
     }
   }
@@ -223,5 +245,5 @@ void moveServo(byte index, float dt)
   }
 
   currentAngle[index] = constrain(currentAngle[index] + step, minAngle[index], maxAngle[index]);
-  servos[index].write((int)round(currentAngle[index]));
+  servos[index].write((int)round(servoOutputAngle(index, currentAngle[index])));
 }

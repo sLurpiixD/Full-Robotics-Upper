@@ -156,8 +156,8 @@ one part's servo travel match its old app exactly, enter:
 | L Elbow Roll (standalone -90..90 -> 10..170) | -101.25 | 101.25 | 10 | 170 | 90 |
 | R Wrist Pitch | 90 | -90 | 40 | 160 | 90 |
 | R Wrist Yaw | 90 | -90 | 72 | 130 | 90 |
-| L Wrist Pitch (left module map) | 0 | 180 | 15 | 165 | 90 |
-| L Wrist Yaw (left module map) | 0 | 180 | 45 | 110 | 90 |
+| L Wrist Pitch (left module map) | 0 | 180 | 40 | 160 | 90 |
+| L Wrist Yaw (left module map) | 0 | 180 | 50 | 118 | 90 |
 
 The left wrist rows use an identity remap because the left module writes the
 servo target itself with its asymmetric centred map; the Servo min/max and
@@ -184,12 +184,8 @@ thumb visible.
   Older camera-axis wrist offsets are ignored. A missing thumb holds the
   wrist pair under the existing output guard. At the default settings, a
   +20° measured pitch bend gives a 70° pitch target after settling.
-- **Left wrist**: auto-zero on the first straight-hand frame with the **palm
-  facing the Kinect**. It uses the handed-in left-wrist frame (palm 60% +
-  fingertip 40%, fixed dorsal axis) and **does not read the thumb**, so the
-  thumb-to-finger mis-tracking cannot move it. It holds the configured neutral
-  (90) until that frame. No 2 s or 8 s calibration step. **Calibrate** re-zeroes
-  on demand; the four input-range values are in Advanced under "Left wrist".
+- **Left wrist** auto-zeros with a straight hand and measured elbow, wrist,
+  hand tip and thumb. Use **Calibrate** to capture a new reference.
 - **Neck**: needs five consecutive forward-facing face frames before it takes the
   neutral, then holds when the face drops. **Calibrate** re-zeroes from the
   current face and **Zero Neck** zeroes the neck alone without touching the arms.
@@ -238,11 +234,10 @@ constants and filters.
   Older camera-axis wrist offsets are ignored. A missing thumb holds the
   wrist pair under the existing output guard. At the default settings, a
   +20° measured pitch bend gives a 70° pitch target after settling.
-- **Left wrist**: the handed-in 2-DOF wrist: hand direction = 60% palm centre +
-  40% fingertip, fixed camera +Z dorsal axis (no thumb), OneEuro angle filters,
-  automatic straight-hand neutral, and the exact asymmetric `MapCentered` output
-  (flex -25..25 -> 15..165, deviation -12..12 -> 45..110, centre 90). The module
-  writes servo degrees to channels 17/18; the left rows use an identity remap.
+- **Left wrist** uses the tip and thumb to orient the hand. A measured palm
+  that disagrees with the tip (cosine below 0.85) invalidates both channels.
+  V12 maps flexion from −35 to +55° and deviation from −40 to +28°
+  around the captured neutral. Channels 17/18 use an identity remap.
 - **Neck**: the face quaternion pipeline from the WHOLE NECK app (neutral,
   shortest rotation, ZYX Euler, `pitch = -pitch`, 35 degree pitch trust, 15 degree
   jump guard, 10 bad frames, adaptive filter) followed by the Arduino sketch's own
@@ -327,17 +322,17 @@ The pins are the ones in `Main-Default-Servo.xml` and the sketch:
 
 Each active channel, including both wrists and all five neck servos, holds its last commanded servo target during a brief tracking loss. When the Kinect Config neutral buffer expires (default 500 ms from the last trusted solve), each target approaches its own configured neutral at up to 15 degrees/s. A silent body callback also expires. Three consecutive fresh solves enable following again, capped at 45 degrees/s from the current command. The cap applies during normal following too. Existing joint smoothing and servo deadband still apply. Servo targets are open-loop commands.
 
-The joint-position One Euro filter smooths the measured velocity at 1 Hz before adapting its cutoff. The right wrist requires a measured wrist and thumb. The left wrist keeps its camera-based frame. For diagnostics, the `elbow`, `thumb` and `neck` console commands report which source each angle used. With the updated integrated sketch, loss of the PC command stream invokes the Mega watchdog and limits the watchdog return speed for every active servo. Operator Freeze retains its explicit lock behavior.
+The joint-position One Euro filter smooths the measured velocity at 1 Hz before adapting its cutoff. The right wrist requires a measured wrist and thumb. The left wrist requires a measured elbow, wrist, hand tip and thumb. For diagnostics, the `elbow`, `thumb` and `neck` console commands report which source each angle used. With the updated integrated sketch, loss of the PC command stream invokes the Mega watchdog and limits the watchdog return speed for every active servo. Operator Freeze retains its explicit lock behavior.
 
 ### Left wrist setup
 
 The left wrist is solved by `src\Rig\individual-parts\LeftWrist\`. It is enabled
 by default in the Parts group. Channels 17/18 use pins 30/31 on the Mega and the
-handed-in servo limits: flex 15–165, deviation 45–110, neutral 90.
+default travel is 40–160° for pitch and 50–118° for yaw, centred at 90°.
 
-Hold the left hand straight with the **palm toward the Kinect** at startup. The
-module zeroes automatically on the first such frame, then follows the wrist. It
-ignores the thumb entirely. The four input ranges (flex min/max, deviation
+Hold the left hand straight with thumb and hand tip visible. Recapture neutral
+after upgrading from the old palm-based frame. Use the `wrist` command to check
+thumb tracking if both channels hold. The four input ranges (flex min/max, deviation
 min/max) are in Advanced under "Left wrist"; narrower ranges give more servo
 movement for the same hand movement. The identity remap on the left wrist rows is
 required — the module writes the servo target; use Servo min/max and neutral to
@@ -354,7 +349,7 @@ adjust the travel.
   reproduced directly. The right shoulder package's neck rows were never driven
   by that build; if a horn needs mirroring, flip the row.
 - Both elbows share `ForearmRoll.cs` instead of each using its own standalone
-  roll code. The right wrist uses the thumb to orient the palm. The 3D
+  roll code. Both wrists use the thumb to orient the palm. The 3D
   solved-arm overlay from the old full rig is intentionally not drawn (this
   package keeps the right-shoulder GUI, which draws the tracked body and the
   joint rings only).

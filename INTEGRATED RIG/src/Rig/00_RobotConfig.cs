@@ -263,13 +263,25 @@ namespace robotics_control
         {
             if (c == null)
                 return;
-            bool pitch = c.Index == (int)ServoIndex.RWristPitch;
-            if (pitch || c.Index == (int)ServoIndex.RWristYaw)
+            bool rightPitch = c.Index == (int)ServoIndex.RWristPitch;
+            if (rightPitch || c.Index == (int)ServoIndex.RWristYaw)
             {
-                float low = pitch ? 40f : 72f;
-                float high = pitch ? 160f : 130f;
+                float low = rightPitch ? 40f : 72f;
+                float high = rightPitch ? 160f : 130f;
                 c.ServoMin = Clamp(c.ServoMin, low, high);
                 c.ServoMax = Clamp(c.ServoMax, low, high);
+            }
+            // The left wrist solver already emits servo degrees. Keep narrower
+            // profile limits and prevent older profiles from overdriving V12.
+            if (c.Index == (int)ServoIndex.LWristPitch || c.Index == (int)ServoIndex.LWristYaw)
+            {
+                bool pitch = c.Index == (int)ServoIndex.LWristPitch;
+                float min = pitch ? 40f : 50f;
+                float max = pitch ? 160f : 118f;
+                c.RemapMin = 0f;
+                c.RemapMax = ServoTravel;
+                c.ServoMin = Clamp(c.ServoMin, min, max);
+                c.ServoMax = Clamp(c.ServoMax, min, max);
             }
             c.NeutralDeg = NeutralServo(c);
         }
@@ -1291,6 +1303,12 @@ namespace robotics_control
 
             Add(s, ServoIndex.LWristPitch, "L Wrist Pitch", 30, false);
             Add(s, ServoIndex.LWristYaw, "L Wrist Yaw", 31, false);
+
+            foreach (ServoIndex wrist in new[] { ServoIndex.LWristPitch, ServoIndex.LWristYaw })
+            {
+                s[(int)wrist].NeutralDeg = 90f;
+                ClampNeutral(s[(int)wrist]);
+            }
 
             // Saturation is a soft constraint that lives inside the 0..180 clamp, so
             // the excess has somewhere to go: the elbow roll gives up everything

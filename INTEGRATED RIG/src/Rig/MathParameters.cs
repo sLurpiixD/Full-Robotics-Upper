@@ -259,16 +259,16 @@ namespace robotics_control
             // asymmetric centre map; these four values are the gain. Narrower
             // ranges give more servo movement for the same hand movement.
             new MathParameterDefinition(MathParameterKeys.LeftWristFlexMin, "Left wrist",
-                "Flex min in", "deg", -25f, -90f, 0f, 0,
+                "Flex min in", "deg", -35f, -90f, 0f, 0,
                 "Left wrist extension extreme in hand degrees; maps to Servo min."),
             new MathParameterDefinition(MathParameterKeys.LeftWristFlexMax, "Left wrist",
-                "Flex max in", "deg", 25f, 0f, 90f, 0,
+                "Flex max in", "deg", 55f, 0f, 90f, 0,
                 "Left wrist flexion extreme in hand degrees; maps to Servo max."),
             new MathParameterDefinition(MathParameterKeys.LeftWristDevMin, "Left wrist",
-                "Deviation min in", "deg", -12f, -45f, 0f, 0,
+                "Deviation min in", "deg", -40f, -45f, 0f, 0,
                 "Left wrist ulnar extreme in hand degrees; maps to Servo min."),
             new MathParameterDefinition(MathParameterKeys.LeftWristDevMax, "Left wrist",
-                "Deviation max in", "deg", 12f, 0f, 45f, 0,
+                "Deviation max in", "deg", 28f, 0f, 45f, 0,
                 "Left wrist radial extreme in hand degrees; maps to Servo max."),
 
             // The servo safety group is the only part of this table that leaves

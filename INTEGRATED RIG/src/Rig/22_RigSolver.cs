@@ -91,6 +91,7 @@ namespace robotics_control
         public float WristLeftPalm;
         public float WristLeftTip;
         public bool WristLeftValid;
+        public bool WristLeftThumbFrame;
         public float WristRightOffsetA;
         public float WristRightOffsetB;
         public float WristRightForearm;
@@ -343,6 +344,7 @@ namespace robotics_control
             record.ElbowRightNeutral = neutral;
 
             float a, b, forearm, palm, tip;
+            record.WristLeftThumbFrame = true;
             record.WristLeftValid = _wristL.TryCaptureNeutral(
                 out a, out b, out forearm, out palm, out tip);
             record.WristLeftOffsetA = a;
@@ -412,7 +414,9 @@ namespace robotics_control
                 _elbowR.RestoreRollNeutral(record.ElbowRightNeutral);
                 applied = true;
             }
-            if (record.WristLeftValid)
+            // Legacy palm-blend offsets are incompatible with the V12 thumb frame.
+            _wristL.ResetCalibration();
+            if (record.WristLeftValid && record.WristLeftThumbFrame)
             {
                 _wristL.RestoreNeutral(record.WristLeftOffsetA, record.WristLeftOffsetB,
                     record.WristLeftForearm, record.WristLeftPalm, record.WristLeftTip);
@@ -724,13 +728,17 @@ namespace robotics_control
         }
 
         /// <summary>
-        /// A channel set to zero everywhere. Zero is the joint's own zero - arm
-        /// forward, level and straight - because the remap, not the channel, holds
-        /// the mechanical offset.
+        /// Most channels use relative joint angles. V12 already returns
+        /// absolute commands, including when the first frame is unavailable.
         /// </summary>
         public static float[] NeutralAngles()
         {
-            return new float[RobotConfig.ServoCount];
+            float[] angles = new float[RobotConfig.ServoCount];
+            int pitch = (int)ServoIndex.LWristPitch;
+            int yaw = (int)ServoIndex.LWristYaw;
+            angles[pitch] = RobotConfig.NeutralServo(RobotConfig.Servos[pitch]);
+            angles[yaw] = RobotConfig.NeutralServo(RobotConfig.Servos[yaw]);
+            return angles;
         }
 
         /// <summary>

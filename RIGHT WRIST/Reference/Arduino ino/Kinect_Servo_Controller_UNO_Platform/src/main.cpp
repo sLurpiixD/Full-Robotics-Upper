@@ -28,9 +28,9 @@ float accelLimit[SERVO_COUNT];
 float tauSec[SERVO_COUNT];
 
 const unsigned long WATCHDOG_MS = 1000UL;
-const float NEUTRAL_ANGLE = 0.0f;
-const float MIN_ANGLE[SERVO_COUNT] = {15.0f, 65.0f};  // Pitch, yaw.
-const float MAX_ANGLE[SERVO_COUNT] = {165.0f, 140.0f};
+const float PARK_ANGLE[SERVO_COUNT] = {40.0f, 90.0f};
+const float MIN_ANGLE[SERVO_COUNT] = {40.0f, 72.0f};  // Pitch, yaw.
+const float MAX_ANGLE[SERVO_COUNT] = {160.0f, 130.0f};
 
 unsigned long lastPacketMs = 0;
 unsigned long lastLoopMs = 0;
@@ -48,8 +48,8 @@ void setup()
 
   for (byte i = 0; i < SERVO_COUNT; i++)
   {
-    targetAngle[i] = constrain(NEUTRAL_ANGLE, MIN_ANGLE[i], MAX_ANGLE[i]);
-    currentAngle[i] = constrain(NEUTRAL_ANGLE, MIN_ANGLE[i], MAX_ANGLE[i]);
+    targetAngle[i] = PARK_ANGLE[i];
+    currentAngle[i] = PARK_ANGLE[i];
     velocity[i] = 0.0f;
     speedLimit[i] = 45.0f;
     accelLimit[i] = 60.0f;
@@ -71,14 +71,14 @@ void loop()
   if (dt <= 0.0f || dt > 0.25f)
     dt = 0.02f;
 
-  // Failsafe: no valid PC frame for 1 second -> ease back to neutral.
+  // Failsafe: no valid PC frame for 1 second -> ease back to park.
   // Only the channels from the last valid scope are neutralized.
   if (!wristActive) return;
   if (now - lastPacketMs > WATCHDOG_MS)
   {
     for (byte i = 0; i < SERVO_COUNT; i++)
     {
-      targetAngle[i] = constrain(NEUTRAL_ANGLE, MIN_ANGLE[i], MAX_ANGLE[i]);
+      targetAngle[i] = PARK_ANGLE[i];
     }
   }
 

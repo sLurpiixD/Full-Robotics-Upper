@@ -22,8 +22,8 @@ const byte SERVO_COUNT = 2;
 const byte WIRE_CHANNELS = 17;
 const byte FIRST_WRIST_CHANNEL = 15;
 const byte servoPins[SERVO_COUNT] = {38, 37};
-const float minAngle[SERVO_COUNT] = {0.0f, 70.0f};
-const float maxAngle[SERVO_COUNT] = {180.0f, 135.0f};
+const float minAngle[SERVO_COUNT] = {40.0f, 72.0f};
+const float maxAngle[SERVO_COUNT] = {160.0f, 130.0f};
 
 // Right wrist pitch only: emulate 16:16 angular travel using 26:16 gears.
 const byte PITCH_INDEX = 0; // Wire channel 15, Mega D38.
@@ -44,7 +44,7 @@ float servoOutputAngle(byte index, float logicalAngle)
 
   float servoAngle = PITCH_SERVO_CENTER +
     (logicalAngle - PITCH_COMMAND_CENTER) * PITCH_GEAR_FACTOR;
-  return constrain(servoAngle, 15.0f, 165.0f);
+  return constrain(servoAngle, minAngle[index], maxAngle[index]);
 }
 
 Servo servos[SERVO_COUNT];
@@ -57,7 +57,7 @@ float accelLimit[SERVO_COUNT];
 float tauSec[SERVO_COUNT];
 
 const unsigned long WATCHDOG_MS = 1000UL;
-const float NEUTRAL_ANGLE[SERVO_COUNT] = {0.0f, 90.0f};
+const float NEUTRAL_ANGLE[SERVO_COUNT] = {40.0f, 90.0f};
 
 unsigned long lastPacketMs = 0;
 unsigned long lastLoopMs = 0;

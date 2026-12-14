@@ -824,10 +824,8 @@ namespace robotics_control
 #endif
 
         /// <summary>
-        /// Both wrist frames and the reason each channel is solved or held. The
-        /// right wrist still uses the thumb and the EndOn/EdgeOn gate; the left
-        /// wrist uses the palm/fingertip frame and no thumb. This command tells
-        /// which input is missing instead of leaving the readout on a dash.
+        /// Both wrists use thumb tracking. Show the landmark states alongside
+        /// calibration and solver status so a missing input is visible.
         /// </summary>
         private string CliWrist()
         {
@@ -859,7 +857,8 @@ namespace robotics_control
                 text.Append(" | elbow ").Append(Flag(s.ElbowLValid, s.ElbowLInferred))
                     .Append(" wrist ").Append(Flag(s.WristLValid, s.WristLInferred))
                     .Append(" hand ").Append(Flag(s.HandLValid, s.HandLInferred))
-                    .Append(" tip ").Append(Flag(s.HandTipLValid, s.HandTipLInferred));
+                    .Append(" tip ").Append(Flag(s.HandTipLValid, s.HandTipLInferred))
+                    .Append(" thumb ").Append(Flag(s.ThumbLValid, s.ThumbLInferred));
             }
             else
             {

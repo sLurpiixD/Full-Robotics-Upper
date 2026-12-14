@@ -32,7 +32,9 @@
       <HintPath>..\Dependencies\Emgu\Emgu.Util.dll</HintPath>
       <Private>true</Private>
     </Reference>
-    <Reference Include="Microsoft.Kinect, Version=2.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35, processorArchitecture=MSIL" />
+    <Reference Include="Microsoft.Kinect, Version=2.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35, processorArchitecture=MSIL">
+      <HintPath Condition="Exists('$(KINECTSDK20_DIR)\Assemblies\Microsoft.Kinect.dll')">$(KINECTSDK20_DIR)\Assemblies\Microsoft.Kinect.dll</HintPath>
+    </Reference>
     <Reference Include="System" />
     <Reference Include="System.Core" />
     <Reference Include="System.Design" />
@@ -59,7 +61,4 @@
     </Content>
   </ItemGroup>
 
-  <PropertyGroup>
-    <PostBuildEvent>if not exist "$(MSBuildProjectDirectory)\..\bin\Demos\NuiDatabase\FaceAlignment.bin" xcopy "C:\Program Files (x86)\Microsoft SDKs\Windows\v8.0\ExtensionSDKs\Microsoft.Kinect.Face\2.0\Redist\CommonConfiguration\x64\NuiDatabase" "$(MSBuildProjectDirectory)\..\bin\Demos\NuiDatabase" /e /y /i /r /q</PostBuildEvent>
-  </PropertyGroup>
 </Project>

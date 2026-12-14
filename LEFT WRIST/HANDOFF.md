@@ -27,3 +27,7 @@ The app locks the body ID and filters left joint positions and angles with One E
 - Ran the extracted C# vector math and MapCentered with zero neutral offsets, calibrated lengths and default input spans, bypassing temporal filtering. In Kinect camera meters use wrist (0,0,2), A=(0.16,0,0), B=(0,0.05,0). With C=(−0.25,0,0), expected and observed commands were 90/90°. For flexion alone C=0.25(−cos30°,0,sin30°) gave 128/90°. For deviation alone C=0.25(−cos15°,sin15°,0) gave 90/105°. All matched to the nearest degree.
 - Source review shows HandLeft contributes palm length during calibration. A palm at wrist + (−0.08,0,0) opposite the neutral tip still passes the direction checks. Verify conflicting estimates with recorded data before porting.
 - Missing required joints or rejected lengths skip the update. The Uno attaches at startup and commands center. On serial loss it keeps the last target without a watchdog. Preserve the shared rig's arming, E-stop, watchdog and tracking-loss protections. No firmware compilation, hardware motion or integrated tests in this submission.
+
+## 2026-12-14 · Integrated in PR #10
+
+The V12 geometry and angle filters now feed Mega channels 17 and 18. See [integration results](../INTEGRATED%20RIG/HANDOFF.md) for verification, calibration differences and the added palm consistency check. Keep the Uno sketch separate from the integrated controller.

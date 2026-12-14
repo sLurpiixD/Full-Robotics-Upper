@@ -33,3 +33,11 @@ Append the date, PR, assigned integrator, group handoff, port commit, affected c
 - Ported from the repo: fingertip/palm agreement gate (tip dropped below 0.85, hold below 0.94 on a foreshortened hand), and finite-value rejection for the forearm/palm/tip vectors and the angles. No `ServoOutputGuard` dependency is introduced; the finite check is local.
 - Other parts: no change. The master working copy is authoritative and was not mirrored over.
 - Build: `msbuild KinectRig.sln /m:1 /p:Configuration=Debug` built both EXEs from a copy of the master folder. Hardware unchanged and untested.
+
+## 2026-12-14 · Right wrist port for [PR #9](https://github.com/sLurpiixD/Full-Robotics-Upper/pull/9)
+
+Submitted for Jiii0's integration review. See [group handoff](../RIGHT%20WRIST/HANDOFF.md), reference 6f0feae and port 8fc66f4. Pending review and merge.
+
+- Channels 15/16 retain D37/D38 in the shared rig. Use a straight hand with visible thumb and tip to capture the new wrist frame. Old wrist offsets are skipped. Check any custom remap before enabling motion. The profile and runtime bounds are 40–160 and 72–130 degrees, with 90/90 default neutral.
+- Both Debug projects built with 0 errors and 9 warnings. Windows PowerShell tests/RightWrist.ps1 passed against both executables in separate processes. Tested defaults, current seed and, separately, the previous seed. Neutral gave 90/90 and +20° pitch gave 70/90 as expected. Loss and recovery of the thumb rejected and restored the paired solve. Other channels stayed unsolved in the isolated module test.
+- Live preview, combined right-arm checks, firmware compilation and hardware travel still need verification. No COM port, firmware upload or servo motion was used.

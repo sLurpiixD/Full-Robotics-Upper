@@ -1,4 +1,4 @@
-// Arduino Wrist Servo V3
+// Arduino Wrist Servo V5
 #include <Servo.h>
 
 // Pin mapping must match Form1.cs:
@@ -9,14 +9,14 @@ const int DEVIATION_PIN = 5;
 
 const long BAUD_RATE = 115200;
 
-// Flexion/Extension: 90 +/- 75 deg -> [15, 165]
-const int FLEX_MIN = 15;
-const int FLEX_MAX = 165;
+// Extension: 40 deg, Neutral: 90 deg, Flexion: 160 deg
+const int FLEX_MIN = 40;
+const int FLEX_MAX = 160;
 const int FLEX_CENTER = 90;
 
-// Ulnar: 90 - 45 = 45 deg, Radial: 90 + 20 = 110 deg
-const int DEV_MIN = 45;
-const int DEV_MAX = 110;
+// Ulnar: 50 deg, Neutral: 90 deg, Radial: 118 deg
+const int DEV_MIN = 50;
+const int DEV_MAX = 118;
 const int DEV_CENTER = 90;
 
 // Speed limit (slew rate): max 1 degree every 10 ms (~100 deg/sec)

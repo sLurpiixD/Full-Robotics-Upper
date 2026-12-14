@@ -33,3 +33,12 @@ Append the date, PR, assigned integrator, group handoff, port commit, affected c
 - Ported from the repo: fingertip/palm agreement gate (tip dropped below 0.85, hold below 0.94 on a foreshortened hand), and finite-value rejection for the forearm/palm/tip vectors and the angles. No `ServoOutputGuard` dependency is introduced; the finite check is local.
 - Other parts: no change. The master working copy is authoritative and was not mirrored over.
 - Build: `msbuild KinectRig.sln /m:1 /p:Configuration=Debug` built both EXEs from a copy of the master folder. Hardware unchanged and untested.
+
+## 2026-12-14 · PR #10 · Left wrist V12
+
+Direct integration requested by repository owner. See [the team submission](../LEFT%20WRIST/HANDOFF.md) at 38be14e. This port is the separate integration commit on PR #10. No independent reviewer or hardware run.
+
+- Both projects use LeftWristModule via IkSolver.Solve. Channels 17 and 18 remain on Mega D30 and D31. The standalone Uno sketch is not used. Serial protocol, output guard, arming and watchdog are unchanged.
+- Retain the shared One Euro position filter and tracking pipeline. V12 uses measured left elbow, wrist, tip and thumb in camera meters, then its own angle filters. A measured palm disagreeing with the tip (cosine below 0.85), invalid landmarks or implausible calibrated lengths hold both channels. No neutral recapture on length jumps.
+- Recapture a straight hand with the thumb visible. Old palm-based offsets are discarded. The shared calibration and editable Math parameters replace standalone timed calibration. V12 defaults use −35/+55° and −40/+28° inputs. The seed maps to pitch 40–160° and yaw 50–118° around 90°. Existing narrower limits and saved Math overrides still apply. Check profile, directions and neutral before any powered trial.
+- MSBuild KinectRig.sln /m:1 /p:Configuration=Debug built both projects with zero errors and nine architecture/unused-field warnings. Run tests/LeftWrist.ps1 with Windows PowerShell after building. The placeholder solver produced 90/90°, 128/90° and 90/105° as expected for neutral, 30° flexion and 15° radial deviation. Endpoint clamps, conflicting palm, missing thumb, calibration restore and right-arm isolation passed. Physical tracking and motion remain unverified.

@@ -1,4 +1,4 @@
-﻿// Form1 V7
+﻿// Form1 V12
 using Emgu.CV;
 using Emgu.CV.CvEnum;
 using Emgu.CV.Structure;
@@ -108,6 +108,8 @@ namespace head_control
         private BufferedLabel _lblLeftWrist;
         private BufferedLabel _lblLeftThumb;
         private BufferedLabel _lblLeftFingertips;
+        private BufferedLabel _lblPitchAngle;
+        private BufferedLabel _lblYawAngle;
         private BufferedLabel _lblWristServos;
 
         // Separate smoothing: slow for UI readability, fast for servo responsiveness
@@ -157,29 +159,29 @@ namespace head_control
         private const int ArduinoBaudRate = 115200;
         private const int ArduinoResetDelayMs = 2000; // Uno resets when the port opens
 
-        // Safe servo output limits (90 deg = straight hand reference)
-        // Flexion/Extension: max +/-75 deg -> [15, 165]
-        private const int FlexExtServoMin = 15;
-        private const int FlexExtServoMax = 165;
+        // Safe servo output limits (90 deg = pledge/straight-hand reference)
+        // Extension: max 40 deg (90 - 50), Flexion: max 160 deg (90 + 70)
+        private const int FlexExtServoMin = 40;
+        private const int FlexExtServoMax = 160;
         private const int FlexExtServoCenter = 90;
 
-        // Ulnar: max 45 deg (90 - 45 = 45), Radial: max 20 deg (90 + 20 = 110)
-        private const int DeviationServoMin = 45;
-        private const int DeviationServoMax = 110;
+        // Ulnar (toward pinky): 50 to 90 deg, Radial (toward thumb): 90 to 118 deg
+        private const int DeviationServoMin = 50;
+        private const int DeviationServoMax = 118;
         private const int DeviationServoCenter = 90;
 
         // Flip to -1.0f if a servo moves in the opposite direction
         private const float FlexExtDirection = -1.0f;
-        private const float DeviationDirection = -1.0f;
+        private const float DeviationDirection = 1.0f;
 
         // ---- Calibration-driven mapping (degrees RELATIVE to your neutral pose) ----
         // These are only defaults; the "Calibrate Range" button overwrites them.
         private float _flexOffset = 0f;
         private float _devOffset = 0f;
-        private float _flexMinIn = -25f;  // extension extreme
-        private float _flexMaxIn = 25f;   // flexion extreme
-        private float _devMinIn = -12f;   // ulnar extreme
-        private float _devMaxIn = 12f;    // radial extreme
+        private float _flexMinIn = -35f;  // extension extreme (scaled for Kinect foreshortening)
+        private float _flexMaxIn = 55f;   // flexion extreme
+        private float _devMinIn = -40f;   // ulnar extreme (50 to 90)
+        private float _devMaxIn = 28f;    // radial extreme (90 to 118)
 
         // Calibration state machine (written by UI thread, run on Kinect thread)
         private const int CalIdle = 0;
@@ -206,7 +208,7 @@ namespace head_control
 
         // Validity thresholds
         private const float MinForearmLength = 0.08f;
-        private const float MinHandLength = 0.05f;   // wrist -> fingertip
+        private const float MinHandLength = 0.03f;   // wrist -> fingertip (allows foreshortened extension)
         private const float MinPalmLength = 0.03f;   // wrist -> palm center
         private const float MinThumbLength = 0.015f;
 
@@ -279,77 +281,81 @@ namespace head_control
             this.Controls.Clear();
 
             this.Text = "Left Wrist Kinematics & Servo Control";
-            this.ClientSize = new Size(1100, 825);
+            this.ClientSize = new Size(1280, 880);
+
+            const string uiFont = "Trebuchet MS";
+            const string monoFont = "Consolas";
 
             var readingsPanel = new Panel
             {
                 Dock = DockStyle.Right,
-                Width = 330,
+                Width = 436,
                 Padding = new Padding(10),
-                BackColor = Color.FromArgb(245, 245, 245),
+                BackColor = Color.FromArgb(236, 242, 236),
                 AutoScroll = true
             };
 
             var connectionGroup = new GroupBox
             {
                 Text = "Arduino Connection",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Font = new Font(uiFont, 11f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(28, 56, 36),
                 Location = new Point(12, 8),
-                Size = new Size(300, 128),
+                Size = new Size(406, 146),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
 
             var lblPort = new Label
             {
                 Text = "Port:",
-                Font = new Font("Segoe UI", 9f, FontStyle.Regular),
-                Location = new Point(10, 26),
-                Size = new Size(38, 22),
+                Font = new Font(uiFont, 10.5f, FontStyle.Bold),
+                Location = new Point(12, 30),
+                Size = new Size(48, 26),
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
             _cmbComPorts = new ComboBox
             {
-                Font = new Font("Segoe UI", 9f, FontStyle.Regular),
+                Font = new Font(uiFont, 10.5f, FontStyle.Regular),
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Location = new Point(50, 24),
-                Size = new Size(146, 24)
+                Location = new Point(62, 28),
+                Size = new Size(216, 28)
             };
 
             _btnRefreshPorts = new Button
             {
                 Text = "Refresh",
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
-                Location = new Point(204, 23),
-                Size = new Size(84, 26)
+                Font = new Font(uiFont, 10f, FontStyle.Bold),
+                Location = new Point(286, 27),
+                Size = new Size(106, 30)
             };
             _btnRefreshPorts.Click += BtnRefreshPorts_Click;
 
             _btnConnect = new Button
             {
                 Text = "Connect",
-                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-                Location = new Point(10, 56),
-                Size = new Size(110, 28)
+                Font = new Font(uiFont, 10.5f, FontStyle.Bold),
+                Location = new Point(12, 66),
+                Size = new Size(132, 32)
             };
             _btnConnect.Click += BtnConnect_Click;
 
             _lblConnectionStatus = new Label
             {
                 Text = "Disconnected",
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Font = new Font(uiFont, 10f, FontStyle.Bold),
                 ForeColor = Color.Firebrick,
-                Location = new Point(128, 56),
-                Size = new Size(162, 28),
+                Location = new Point(152, 66),
+                Size = new Size(240, 32),
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
             _btnTestServos = new Button
             {
                 Text = "Test Servos",
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-                Location = new Point(10, 90),
-                Size = new Size(110, 26),
+                Font = new Font(uiFont, 10f, FontStyle.Bold),
+                Location = new Point(12, 104),
+                Size = new Size(132, 30),
                 Enabled = false
             };
             _btnTestServos.Click += BtnTestServos_Click;
@@ -357,10 +363,10 @@ namespace head_control
             _lblArduinoRx = new Label
             {
                 Text = "RX: --",
-                Font = new Font("Consolas", 8f, FontStyle.Regular),
+                Font = new Font(monoFont, 9.5f, FontStyle.Bold),
                 ForeColor = Color.DimGray,
-                Location = new Point(128, 90),
-                Size = new Size(162, 26),
+                Location = new Point(152, 104),
+                Size = new Size(240, 30),
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
@@ -374,17 +380,17 @@ namespace head_control
 
             _rightTabs = new TabControl
             {
-                Location = new Point(12, 144),
-                Size = new Size(304, 650),
+                Location = new Point(12, 162),
+                Size = new Size(406, 696),
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
-                Font = new Font("Segoe UI", 9f, FontStyle.Bold)
+                Font = new Font(uiFont, 11f, FontStyle.Bold)
             };
 
             // ---- Tab 1: Calibration (startup tab) ----
             var tabCal = new TabPage("Calibration")
             {
-                BackColor = Color.FromArgb(245, 245, 245),
-                Padding = new Padding(8)
+                BackColor = Color.FromArgb(242, 246, 242),
+                Padding = new Padding(10)
             };
 
             var calIntro = new Label
@@ -394,36 +400,36 @@ namespace head_control
                     "2. Step 1 (2s): Hold LEFT hand straight (palm facing Kinect) and click Lock Joints & Neutral.\n" +
                     "3. Step 2 (8s, optional): Click Calibrate Range, then flex, extend, and tilt left/right.\n" +
                     "4. Click Go to Live Control to drive the servos.",
-                Font = new Font("Segoe UI", 8.25f, FontStyle.Regular),
-                Location = new Point(8, 8),
-                Size = new Size(276, 98),
+                Font = new Font(uiFont, 10f, FontStyle.Regular),
+                Location = new Point(10, 10),
+                Size = new Size(376, 130),
                 TextAlign = ContentAlignment.TopLeft
             };
 
             _btnZero = new Button
             {
                 Text = "1. Lock Joints & Neutral (2s)",
-                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-                Location = new Point(8, 110),
-                Size = new Size(276, 36)
+                Font = new Font(uiFont, 11f, FontStyle.Bold),
+                Location = new Point(10, 146),
+                Size = new Size(376, 42)
             };
             _btnZero.Click += BtnZero_Click;
 
             _btnRange = new Button
             {
                 Text = "2. Calibrate Range (8s, Optional)",
-                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-                Location = new Point(8, 152),
-                Size = new Size(276, 36)
+                Font = new Font(uiFont, 11f, FontStyle.Bold),
+                Location = new Point(10, 196),
+                Size = new Size(376, 42)
             };
             _btnRange.Click += BtnRange_Click;
 
             _chkRequireCal = new CheckBox
             {
                 Text = "Hold servos at 90° until Step 1 is done",
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
-                Location = new Point(10, 194),
-                Size = new Size(274, 24),
+                Font = new Font(uiFont, 10f, FontStyle.Regular),
+                Location = new Point(12, 246),
+                Size = new Size(374, 28),
                 Checked = true
             };
             _chkRequireCal.CheckedChanged += (s, ev) =>
@@ -434,31 +440,34 @@ namespace head_control
             _lblCalStatus = new Label
             {
                 Text = "Status: Waiting for Step 1 calibration...",
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Font = new Font(uiFont, 10f, FontStyle.Bold),
                 ForeColor = Color.DarkSlateBlue,
-                Location = new Point(8, 222),
-                Size = new Size(276, 54),
+                Location = new Point(10, 280),
+                Size = new Size(376, 62),
                 TextAlign = ContentAlignment.TopLeft
             };
 
             _lblJointBaseline = new BufferedLabel
             {
                 Text = "Joint Baseline (Anti-Jump)\nNot calibrated yet",
-                Font = new Font("Consolas", 8.5f, FontStyle.Regular),
-                Location = new Point(8, 282),
-                Size = new Size(276, 118),
+                Font = new Font(monoFont, 10.5f, FontStyle.Regular),
+                Location = new Point(10, 348),
+                Size = new Size(376, 142),
                 BorderStyle = BorderStyle.FixedSingle,
                 BackColor = Color.White,
-                Padding = new Padding(8, 6, 8, 6),
+                Padding = new Padding(10, 8, 10, 8),
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
             _btnGoLive = new Button
             {
                 Text = "Go to Live Control →",
-                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-                Location = new Point(8, 410),
-                Size = new Size(276, 34)
+                Font = new Font(uiFont, 11f, FontStyle.Bold),
+                BackColor = Color.FromArgb(42, 92, 58),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(10, 502),
+                Size = new Size(376, 44)
             };
             _btnGoLive.Click += (s, ev) => { _rightTabs.SelectedIndex = 1; };
 
@@ -470,40 +479,87 @@ namespace head_control
             tabCal.Controls.Add(_lblJointBaseline);
             tabCal.Controls.Add(_btnGoLive);
 
-            // ---- Tab 2: Live Control & Readings ----
+            // ---- Tab 2: Live Control & Readings (Highlighted Defense View) ----
             var tabLive = new TabPage("Live Control")
             {
-                BackColor = Color.FromArgb(245, 245, 245),
-                AutoScroll = true
+                BackColor = Color.FromArgb(68, 92, 58),
+                AutoScroll = true,
+                Padding = new Padding(8)
+            };
+
+            var jointsGroup = new Panel
+            {
+                Location = new Point(8, 8),
+                Size = new Size(382, 344),
+                BackColor = Color.FromArgb(82, 110, 70),
+                BorderStyle = BorderStyle.FixedSingle
             };
 
             var titleLabel = new Label
             {
-                Text = "Tracked Joint & Wrist Readings",
-                Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                Text = "TRACKED JOINT COORDINATES (m)",
+                Font = new Font(uiFont, 11.5f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(245, 250, 235),
                 AutoSize = false,
-                Location = new Point(8, 8),
-                Size = new Size(276, 22),
-                TextAlign = ContentAlignment.MiddleLeft
+                Location = new Point(8, 6),
+                Size = new Size(364, 28),
+                TextAlign = ContentAlignment.MiddleCenter
             };
 
-            _lblLeftElbow = CreateJointReadingLabel("Left Elbow", 34, 84);
-            _lblLeftWrist = CreateJointReadingLabel("Left Wrist", 124, 84);
-            _lblLeftThumb = CreateJointReadingLabel("Left Thumb", 214, 84);
-            _lblLeftFingertips = CreateJointReadingLabel("Left Fingertips", 304, 84);
-            _lblWristServos = CreateJointReadingLabel("Wrist Servos", 394, 120);
+            // 2x2 highlighted joint coordinate grid matching defense layout
+            _lblLeftWrist = CreateJointCard("WRIST LEFT", 10, 40, 176, 140, uiFont, monoFont);
+            _lblLeftThumb = CreateJointCard("THUMB LEFT", 194, 40, 176, 140, uiFont, monoFont);
+            _lblLeftFingertips = CreateJointCard("HAND TIP LEFT", 10, 190, 176, 140, uiFont, monoFont);
+            _lblLeftElbow = CreateJointCard("ELBOW LEFT", 194, 190, 176, 140, uiFont, monoFont);
 
-            _lblLeftElbow.Location = new Point(8, 34); _lblLeftElbow.Size = new Size(276, 84);
-            _lblLeftWrist.Location = new Point(8, 124); _lblLeftWrist.Size = new Size(276, 84);
-            _lblLeftThumb.Location = new Point(8, 214); _lblLeftThumb.Size = new Size(276, 84);
-            _lblLeftFingertips.Location = new Point(8, 304); _lblLeftFingertips.Size = new Size(276, 84);
-            _lblWristServos.Location = new Point(8, 394); _lblWristServos.Size = new Size(276, 120);
+            jointsGroup.Controls.Add(titleLabel);
+            jointsGroup.Controls.Add(_lblLeftWrist);
+            jointsGroup.Controls.Add(_lblLeftThumb);
+            jointsGroup.Controls.Add(_lblLeftFingertips);
+            jointsGroup.Controls.Add(_lblLeftElbow);
 
-            tabLive.Controls.Add(titleLabel);
-            tabLive.Controls.Add(_lblLeftElbow);
-            tabLive.Controls.Add(_lblLeftWrist);
-            tabLive.Controls.Add(_lblLeftThumb);
-            tabLive.Controls.Add(_lblLeftFingertips);
+            // Highlighted Pitch & Yaw hero section
+            var anglesGroup = new Panel
+            {
+                Location = new Point(8, 360),
+                Size = new Size(382, 206),
+                BackColor = Color.FromArgb(30, 56, 38),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+
+            var anglesBanner = new Label
+            {
+                Text = "WRIST KINEMATIC ANGLES",
+                Font = new Font(uiFont, 11.5f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(255, 214, 92),
+                AutoSize = false,
+                Location = new Point(8, 6),
+                Size = new Size(364, 26),
+                TextAlign = ContentAlignment.MiddleCenter
+            };
+
+            _lblPitchAngle = CreateAngleHeroCard("PITCH ANGLE", 10, 36, 176, 158, uiFont, monoFont);
+            _lblYawAngle = CreateAngleHeroCard("YAW ANGLE", 194, 36, 176, 158, uiFont, monoFont);
+
+            anglesGroup.Controls.Add(anglesBanner);
+            anglesGroup.Controls.Add(_lblPitchAngle);
+            anglesGroup.Controls.Add(_lblYawAngle);
+
+            _lblWristServos = new BufferedLabel
+            {
+                Text = "Arduino Port: Disconnected",
+                Font = new Font(monoFont, 10.5f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(24, 46, 30),
+                BackColor = Color.FromArgb(232, 242, 224),
+                BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(8, 574),
+                Size = new Size(382, 68),
+                Padding = new Padding(10, 6, 10, 6),
+                TextAlign = ContentAlignment.MiddleCenter
+            };
+
+            tabLive.Controls.Add(jointsGroup);
+            tabLive.Controls.Add(anglesGroup);
             tabLive.Controls.Add(_lblWristServos);
 
             _rightTabs.TabPages.Add(tabCal);
@@ -520,19 +576,35 @@ namespace head_control
             imageBox2.BringToFront();
         }
 
-        private BufferedLabel CreateJointReadingLabel(string title, int topY, int height)
+        private BufferedLabel CreateJointCard(string title, int x, int y, int width, int height, string uiFont, string monoFont)
         {
             return new BufferedLabel
             {
                 Text = $"{title}\nNot Tracked",
-                Font = new Font("Consolas", 9f, FontStyle.Regular),
-                Location = new Point(12, topY),
-                Size = new Size(300, height),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Font = new Font(monoFont, 11f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(24, 40, 28),
+                Location = new Point(x, y),
+                Size = new Size(width, height),
                 BorderStyle = BorderStyle.FixedSingle,
                 BackColor = Color.White,
                 Padding = new Padding(8, 6, 8, 6),
                 TextAlign = ContentAlignment.MiddleLeft
+            };
+        }
+
+        private BufferedLabel CreateAngleHeroCard(string title, int x, int y, int width, int height, string uiFont, string monoFont)
+        {
+            return new BufferedLabel
+            {
+                Text = $"{title}\n0.0°\nNeutral\nServo: 90°",
+                Font = new Font(uiFont, 14f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(20, 44, 28),
+                Location = new Point(x, y),
+                Size = new Size(width, height),
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = Color.FromArgb(255, 249, 224),
+                Padding = new Padding(6, 8, 6, 8),
+                TextAlign = ContentAlignment.MiddleCenter
             };
         }
 
@@ -1203,155 +1275,78 @@ namespace head_control
         {
             var joints = body.Joints;
 
-            // Allow Tracked or Inferred for elbow/wrist so calibration & tracking don't freeze when seated
+            // Require the 4 joints used in the senior manuscript's vector formulation:
+            // ElbowLeft, WristLeft, HandTipLeft, and ThumbLeft
             if (joints[JointType.ElbowLeft].TrackingState == TrackingState.NotTracked ||
-                joints[JointType.WristLeft].TrackingState == TrackingState.NotTracked)
+                joints[JointType.WristLeft].TrackingState == TrackingState.NotTracked ||
+                joints[JointType.HandTipLeft].TrackingState == TrackingState.NotTracked ||
+                joints[JointType.ThumbLeft].TrackingState == TrackingState.NotTracked)
             {
                 if (_calState != CalIdle)
                 {
-                    SetCalStatus("Waiting for Left Elbow & Wrist to be visible to Kinect...");
+                    SetCalStatus("Waiting for Left Elbow, Wrist, Thumb & HandTip to be visible...");
                 }
                 return;
             }
 
             Vector3 elbow = GetServoVector(joints[JointType.ElbowLeft]);
             Vector3 wrist = GetServoVector(joints[JointType.WristLeft]);
+            Vector3 tip = GetServoVector(joints[JointType.HandTipLeft]);
+            Vector3 thumb = GetServoVector(joints[JointType.ThumbLeft]);
 
-            Vector3 forearm = wrist - elbow;
-            float forearmLen = forearm.Length();
-            if (forearmLen < MinForearmLength) return;
-            if (_isJointBaselineCalibrated && _calForearmLen > 0.01f &&
-                (forearmLen < _calForearmLen * 0.55f || forearmLen > _calForearmLen * 1.45f))
+            // Senior's primary vectors (relative to WristLeft):
+            //   A = HandTipLeft - WristLeft
+            //   B = ThumbLeft   - WristLeft
+            //   C = ElbowLeft   - WristLeft
+            Vector3 A = tip - wrist;
+            Vector3 B = thumb - wrist;
+            Vector3 C = elbow - wrist;
+
+            float tipLen = A.Length();
+            float thumbLen = B.Length();
+            float forearmLen = C.Length();
+
+            if (forearmLen < MinForearmLength || tipLen < MinHandLength || thumbLen < MinThumbLength) return;
+
+            if (_isJointBaselineCalibrated)
             {
-                _rejectedJumpCount++;
-                return;
-            }
-            Vector3 forearmDir = Vector3.Normalize(forearm);
-
-            // ---- Hand axis: blend palm-center and fingertip directions ----
-            Vector3 palmVec = Vector3.Zero, tipVec = Vector3.Zero;
-            float palmLen = 0f, tipLen = 0f;
-            bool palmOk = false, tipOk = false;
-
-            if (joints[JointType.HandLeft].TrackingState != TrackingState.NotTracked)
-            {
-                palmVec = GetServoVector(joints[JointType.HandLeft]) - wrist;
-                palmLen = palmVec.Length();
-                palmOk = palmLen >= MinPalmLength;
-                if (palmOk && _isJointBaselineCalibrated && _calPalmLen > 0.01f &&
-                    (palmLen < _calPalmLen * 0.50f || palmLen > _calPalmLen * 1.50f))
+                if (_calForearmLen > 0.01f && (forearmLen < _calForearmLen * 0.55f || forearmLen > _calForearmLen * 1.45f))
                 {
-                    palmOk = false;
                     _rejectedJumpCount++;
+                    return;
                 }
-            }
-
-            if (joints[JointType.HandTipLeft].TrackingState != TrackingState.NotTracked)
-            {
-                tipVec = GetServoVector(joints[JointType.HandTipLeft]) - wrist;
-                tipLen = tipVec.Length();
-                tipOk = tipLen >= MinHandLength;
-                if (tipOk && _isJointBaselineCalibrated && _calTipLen > 0.01f &&
-                    (tipLen < _calTipLen * 0.50f || tipLen > _calTipLen * 1.50f))
+                if (_calTipLen > 0.01f && (tipLen < _calTipLen * 0.30f || tipLen > _calTipLen * 1.65f))
                 {
-                    tipOk = false;
                     _rejectedJumpCount++;
+                    return;
                 }
             }
 
-            Vector3 handDir;
-            if (palmOk && tipOk)
-            {
-                Vector3 blended = (PalmWeight * Vector3.Normalize(palmVec)) +
-                                  ((1f - PalmWeight) * Vector3.Normalize(tipVec));
-                if (blended.Length() < 0.1f) return;
-                handDir = Vector3.Normalize(blended);
-            }
-            else if (palmOk)
-            {
-                handDir = Vector3.Normalize(palmVec);
-            }
-            else if (tipOk)
-            {
-                handDir = Vector3.Normalize(tipVec);
-            }
-            else
-            {
-                return;
-            }
+            // Senior's cross-product vectors:
+            //   P = A x B  (pitch normal)
+            //   Y = A x P  (yaw normal)
+            Vector3 P = Vector3.Cross(A, B);
+            Vector3 Y = Vector3.Cross(A, P);
 
-            // ---- Dorsal (back-of-hand) normal ----
-            if (UseThumbForDorsalAxis)
-            {
-                bool thumbReliable =
-                    joints[JointType.ThumbLeft].TrackingState == TrackingState.Tracked &&
-                    body.HandLeftConfidence == TrackingConfidence.High;
+            double magC = C.Length();
+            double magP = P.Length();
+            double magY = Y.Length();
 
-                if (thumbReliable)
-                {
-                    Vector3 thumbVec = GetServoVector(joints[JointType.ThumbLeft]) - wrist;
+            if (magC < 0.0001 || magP < 0.0001 || magY < 0.0001) return;
 
-                    if (thumbVec.Length() >= MinThumbLength)
-                    {
-                        Vector3 thumbDir = Vector3.Normalize(thumbVec);
-                        Vector3 dorsalRaw = Vector3.Cross(handDir, thumbDir);
-                        float sinAng = dorsalRaw.Length();
+            double dotP = Vector3.Dot(P, C);
+            double dotY = Vector3.Dot(Y, C);
 
-                        // Thumb must be a plausible angle (~15 to 75 deg) from the hand axis
-                        if (sinAng > 0.25f && sinAng < 0.97f)
-                        {
-                            Vector3 cand = dorsalRaw / sinAng;
+            double cosP = Math.Max(-1.0, Math.Min(1.0, dotP / (magP * magC)));
+            double cosY = Math.Max(-1.0, Math.Min(1.0, dotY / (magY * magC)));
 
-                            if (!_hasDorsal)
-                            {
-                                _lastValidDorsalNormal = cand;
-                                _hasDorsal = true;
-                                _dorsalRejectCount = 0;
-                            }
-                            else if (Vector3.Dot(cand, _lastValidDorsalNormal) > 0.3f) // reject flips
-                            {
-                                _lastValidDorsalNormal = Vector3.Normalize(
-                                    0.85f * _lastValidDorsalNormal + 0.15f * cand);
-                                _dorsalRejectCount = 0;
-                            }
-                            else if (++_dorsalRejectCount > 20) // sustained: real rotation, accept
-                            {
-                                _lastValidDorsalNormal = cand;
-                                _dorsalRejectCount = 0;
-                            }
-                        }
-                    }
-                }
-            }
-            else
-            {
-                // Palm faces sensor => back of hand points away from it (+Z in Kinect camera space)
-                _lastValidDorsalNormal = Vector3.UnitZ;
-                _hasDorsal = true;
-            }
+            // Pitch = acos((P . C) / (|P||C|)) - 90 deg
+            // Yaw   = acos((Y . C) / (|Y||C|)) - 90 deg
+            double angleP = (Math.Acos(cosP) * (180.0 / Math.PI)) - 90.0;
+            double angleY = (Math.Acos(cosY) * (180.0 / Math.PI)) - 90.0;
 
-            // ---- Orthonormal forearm reference frame ----
-            Vector3 dorsalProj = _lastValidDorsalNormal -
-                                 (Vector3.Dot(_lastValidDorsalNormal, forearmDir) * forearmDir);
-
-            if (dorsalProj.Length() < 0.05f)
-            {
-                Vector3 fallbackUp = Math.Abs(Vector3.Dot(Vector3.UnitY, forearmDir)) < 0.9f
-                    ? Vector3.UnitY
-                    : Vector3.UnitZ;
-                dorsalProj = fallbackUp - (Vector3.Dot(fallbackUp, forearmDir) * forearmDir);
-            }
-
-            Vector3 dorsalAxis = Vector3.Normalize(dorsalProj);
-            Vector3 radialAxis = Vector3.Normalize(Vector3.Cross(dorsalAxis, forearmDir));
-
-            float forwardComp = Vector3.Dot(handDir, forearmDir);
-            float flexExtComp = -Vector3.Dot(handDir, dorsalAxis);
-            float deviationComp = Vector3.Dot(handDir, radialAxis);
-
-            // Raw angles
-            float rawFlexExtDeg = (float)(Math.Atan2(flexExtComp, forwardComp) * (180.0 / Math.PI)) * FlexExtDirection;
-            float rawDeviationDeg = (float)(Math.Atan2(deviationComp, forwardComp) * (180.0 / Math.PI)) * DeviationDirection;
+            float rawFlexExtDeg = (float)angleP * FlexExtDirection;
+            float rawDeviationDeg = (float)angleY * DeviationDirection;
 
             double kinDt = _kinematicsClock.Elapsed.TotalSeconds;
             _kinematicsClock.Restart();
@@ -1363,12 +1358,16 @@ namespace head_control
             }
             kinDt = Math.Max(0.010, Math.Min(0.100, kinDt));
 
-            // Filter the ANGLES (where noise is amplified), using real frame dt
+            // Smooth computed angles with One Euro Filter
             float flexF = (float)_flexFilter.Filter(rawFlexExtDeg, kinDt);
             float devF = (float)_devFilter.Filter(rawDeviationDeg, kinDt);
 
+            float palmLen = joints[JointType.HandLeft].TrackingState != TrackingState.NotTracked
+                ? (GetServoVector(joints[JointType.HandLeft]) - wrist).Length()
+                : 0f;
+
             // Calibration works on filtered angles BEFORE the neutral offset is applied
-            HandleCalibration(flexF, devF, forearmLen, palmOk ? palmLen : 0f, tipOk ? tipLen : 0f);
+            HandleCalibration(flexF, devF, forearmLen, palmLen, tipLen);
 
             // Angles relative to the user's neutral pose
             float flexRel = flexF - _flexOffset;
@@ -1377,15 +1376,7 @@ namespace head_control
             _currentFlexExtDeg = flexRel;
             _currentDeviationDeg = devRel;
 
-            if (_requireCalibrationBeforeServo && !_isJointBaselineCalibrated)
-            {
-                _filteredFlexExtServo = FlexExtServoCenter;
-                _filteredDeviationServo = DeviationServoCenter;
-                _hasFilteredServos = true;
-                SendServoAngles(FlexExtServoCenter, DeviationServoCenter);
-                return;
-            }
-
+            // Always compute targeted servo angles for live GUI readout (even without Arduino or calibration)
             _filteredFlexExtServo = MapCentered(
                 flexRel, _flexMinIn, _flexMaxIn,
                 FlexExtServoMin, FlexExtServoCenter, FlexExtServoMax);
@@ -1393,6 +1384,13 @@ namespace head_control
                 devRel, _devMinIn, _devMaxIn,
                 DeviationServoMin, DeviationServoCenter, DeviationServoMax);
             _hasFilteredServos = true;
+
+            if (_requireCalibrationBeforeServo && !_isJointBaselineCalibrated)
+            {
+                // Hold physical servos at 90 deg until Step 1 calibration completes
+                SendServoAngles(FlexExtServoCenter, DeviationServoCenter);
+                return;
+            }
 
             SendServoAngles(
                 (int)Math.Round(_filteredFlexExtServo),
@@ -1477,10 +1475,12 @@ namespace head_control
         private void UpdateJointDisplay(Body body)
         {
             var joints = body.Joints;
-            string elbow = FormatJointText("Left Elbow", joints[JointType.ElbowLeft]);
-            string wristT = FormatJointText("Left Wrist", joints[JointType.WristLeft]);
-            string thumb = FormatJointText("Left Thumb", joints[JointType.ThumbLeft]);
-            string tip = FormatJointText("Left Fingertips", joints[JointType.HandTipLeft]);
+            string elbow = FormatJointText("ELBOW LEFT", joints[JointType.ElbowLeft]);
+            string wristT = FormatJointText("WRIST LEFT", joints[JointType.WristLeft]);
+            string thumb = FormatJointText("THUMB LEFT", joints[JointType.ThumbLeft]);
+            string tip = FormatJointText("HAND TIP LEFT", joints[JointType.HandTipLeft]);
+            string pitchText = FormatPitchText();
+            string yawText = FormatYawText();
             string servos = FormatWristServoText();
             UpdateBaselineLabel();
 
@@ -1490,20 +1490,26 @@ namespace head_control
                 SetLabelTextIfChanged(_lblLeftWrist, wristT);
                 SetLabelTextIfChanged(_lblLeftThumb, thumb);
                 SetLabelTextIfChanged(_lblLeftFingertips, tip);
+                SetLabelTextIfChanged(_lblPitchAngle, pitchText);
+                SetLabelTextIfChanged(_lblYawAngle, yawText);
                 SetLabelTextIfChanged(_lblWristServos, servos);
             });
         }
 
         private void ClearJointDisplay()
         {
+            string pitchText = FormatPitchText();
+            string yawText = FormatYawText();
             string servos = FormatWristServoText();
 
             UiPost(() =>
             {
-                SetLabelTextIfChanged(_lblLeftElbow, "Left Elbow\nNot Tracked");
-                SetLabelTextIfChanged(_lblLeftWrist, "Left Wrist\nNot Tracked");
-                SetLabelTextIfChanged(_lblLeftThumb, "Left Thumb\nNot Tracked");
-                SetLabelTextIfChanged(_lblLeftFingertips, "Left Fingertips\nNot Tracked");
+                SetLabelTextIfChanged(_lblLeftElbow, "ELBOW LEFT\nNot Tracked");
+                SetLabelTextIfChanged(_lblLeftWrist, "WRIST LEFT\nNot Tracked");
+                SetLabelTextIfChanged(_lblLeftThumb, "THUMB LEFT\nNot Tracked");
+                SetLabelTextIfChanged(_lblLeftFingertips, "HAND TIP LEFT\nNot Tracked");
+                SetLabelTextIfChanged(_lblPitchAngle, pitchText);
+                SetLabelTextIfChanged(_lblYawAngle, yawText);
                 SetLabelTextIfChanged(_lblWristServos, servos);
             });
         }
@@ -1529,12 +1535,34 @@ namespace head_control
 
             return string.Format(
                 CultureInfo.InvariantCulture,
-                "{0} ({1,-8})\nX: {2,7:F3} m\nY: {3,7:F3} m\nZ: {4,7:F3} m",
+                "{0}\n[{1}]\nX: {2,7:F3}\nY: {3,7:F3}\nZ: {4,7:F3}",
                 title,
                 joint.TrackingState,
                 pos.X,
                 pos.Y,
                 pos.Z);
+        }
+
+        private string FormatPitchText()
+        {
+            string flexState = _currentFlexExtDeg > 5f ? "Flexion" : (_currentFlexExtDeg < -5f ? "Extension" : "Neutral");
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "PITCH ANGLE\n{0:+0.0;-0.0;0.0}°\n({1})\nTarget: {2}°",
+                _currentFlexExtDeg,
+                flexState,
+                (int)Math.Round(_filteredFlexExtServo));
+        }
+
+        private string FormatYawText()
+        {
+            string devState = _currentDeviationDeg > 5f ? "Radial" : (_currentDeviationDeg < -5f ? "Ulnar" : "Neutral");
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "YAW ANGLE\n{0:+0.0;-0.0;0.0}°\n({1})\nTarget: {2}°",
+                _currentDeviationDeg,
+                devState,
+                (int)Math.Round(_filteredDeviationServo));
         }
 
         private string FormatWristServoText()
@@ -1545,18 +1573,11 @@ namespace head_control
                 portStatus = (serialPort1 != null && serialPort1.IsOpen) ? serialPort1.PortName : "Disconnected";
             }
 
-            string flexState = _currentFlexExtDeg > 5f ? "Flexion" : (_currentFlexExtDeg < -5f ? "Extension" : "Neutral");
-            string devState = _currentDeviationDeg > 5f ? "Radial" : (_currentDeviationDeg < -5f ? "Ulnar" : "Neutral");
-
             return string.Format(
                 CultureInfo.InvariantCulture,
-                "Wrist Servos ({0})\nFlex/Ext : {1,6:F1} deg ({2})\nServo 1  : {3,3} deg (Pin 3)\nRad/Uln  : {4,6:F1} deg ({5})\nServo 2  : {6,3} deg (Pin 5)",
+                "Arduino: {0}\nTarget -> Pin 3: {1}°  |  Pin 5: {2}°",
                 portStatus,
-                _currentFlexExtDeg,
-                flexState,
                 (int)Math.Round(_filteredFlexExtServo),
-                _currentDeviationDeg,
-                devState,
                 (int)Math.Round(_filteredDeviationServo));
         }
 

@@ -372,8 +372,8 @@
       <Index>17</Index>
       <RemapMin>0</RemapMin>
       <RemapMax>180</RemapMax>
-      <ServoMin>15</ServoMin>
-      <ServoMax>165</ServoMax>
+      <ServoMin>40</ServoMin>
+      <ServoMax>160</ServoMax>
       <NeutralDeg>90</NeutralDeg>
       <SpeedDegPerSec>100</SpeedDegPerSec>
       <AccelDegPerSec2>1000</AccelDegPerSec2>
@@ -392,8 +392,8 @@
       <Index>18</Index>
       <RemapMin>0</RemapMin>
       <RemapMax>180</RemapMax>
-      <ServoMin>45</ServoMin>
-      <ServoMax>110</ServoMax>
+      <ServoMin>50</ServoMin>
+      <ServoMax>118</ServoMax>
       <NeutralDeg>90</NeutralDeg>
       <SpeedDegPerSec>100</SpeedDegPerSec>
       <AccelDegPerSec2>1000</AccelDegPerSec2>

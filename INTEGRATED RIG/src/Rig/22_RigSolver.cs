@@ -97,6 +97,7 @@ namespace robotics_control
         public float WristRightPalm;
         public float WristRightTip;
         public bool WristRightValid;
+        public bool WristRightThumbFrame;
         public float NeckX;
         public float NeckY;
         public float NeckZ;
@@ -350,6 +351,7 @@ namespace robotics_control
             record.WristLeftPalm = palm;
             record.WristLeftTip = tip;
 
+            record.WristRightThumbFrame = true;
             record.WristRightValid = _wristR.TryCaptureNeutral(
                 out a, out b, out forearm, out palm, out tip);
             record.WristRightOffsetA = a;
@@ -416,7 +418,9 @@ namespace robotics_control
                     record.WristLeftForearm, record.WristLeftPalm, record.WristLeftTip);
                 applied = true;
             }
-            if (record.WristRightValid)
+            // Legacy offsets used a fixed camera axis. Only reuse thumb-frame offsets.
+            _wristR.ResetCalibration();
+            if (record.WristRightValid && record.WristRightThumbFrame)
             {
                 _wristR.RestoreNeutral(record.WristRightOffsetA, record.WristRightOffsetB,
                     record.WristRightForearm, record.WristRightPalm, record.WristRightTip);

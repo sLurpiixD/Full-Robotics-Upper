@@ -6,43 +6,11 @@ using System.Numerics;
 namespace robotics_control
 {
     /// <summary>
-    /// Right wrist inverse kinematics.
-    ///
-    /// This is the left wrist's proven frame, mirrored to the right side: the
-    /// hand direction is a 60 / 40 blend of the palm centre and the fingertip,
-    /// and the dorsal axis is the fixed camera +Z. The thumb is deliberately not
-    /// read - it is the joint that mis-tracks onto the other fingers and used to
-    /// trip the "palm-side jump" hold on this side. The group's fingertip/palm
-    /// agreement check is kept, so a tip that lands on another finger is dropped
-    /// before it enters the blend.
-    ///
-    /// Pitch and yaw are the hand direction decomposed on that frame, relative to
-    /// the neutral captured on the first straight-hand frame (auto-zero). The
-    /// module writes the joint angle; the servo rows' own remap and limits still
-    /// apply, so the right wrist keeps the 30..-30 remap and 15-165 / 65-140
-    /// servo limits this build already shipped.
+    /// Measure neutral-relative bends in the thumb-defined palm frame.
+    /// The servo profile applies the direction and travel limits once.
     /// </summary>
     internal sealed class RightWristModule
     {
-        private const float MinForearmLength = 0.08f;
-        private const float MinHandLength = 0.05f;
-        private const float MinPalmLength = 0.03f;
-        private const float PalmWeight = 0.6f;
-
-        // Carried over from the repo right wrist (the group's submission): the
-        // fingertip is only trusted while it agrees with the palm centre, and a
-        // foreshortened hand needs both estimates. Without this, a tip that lands
-        // on an adjacent finger drags the 60/40 blend for several frames.
-        private const float TipAgreementDrop = 0.85f;
-        private const float TipAgreementForeshortened = 0.94f;
-        private const float EndOnViewDot = 0.90f;
-
-        // Mirror of the left constants. Flexion is symmetric; the lateral
-        // (deviation) axis flips because the right radial axis points the other
-        // way. Either can be reversed again from the servo row's input range.
-        private const float FlexExtDirection = -1.0f;
-        private const float DeviationDirection = 1.0f;
-
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private readonly OneEuroFilter _pitchFilter = new OneEuroFilter(1.0, 0.03, 1.0);
         private readonly OneEuroFilter _yawFilter = new OneEuroFilter(1.0, 0.03, 1.0);
@@ -136,7 +104,7 @@ namespace robotics_control
         private static bool MeasuredForZero(MainJoints s)
         {
             return s != null && s.ElbowRValid && s.WristRValid &&
-                   (s.HandRValid || s.HandTipRValid);
+                   s.ThumbRValid && s.HandTipRValid;
         }
 
         /// <summary>
@@ -159,7 +127,7 @@ namespace robotics_control
             if (!TryMeasure(s, out pitch, out yaw, out forearmLength, out palmLength,
                             out tipLength, out straight))
             {
-                _lastStatus = "hold: elbow/wrist/hand/tip";
+                _lastStatus = "hold: check elbow, wrist, thumb and hand direction";
                 return false;
             }
 
@@ -250,140 +218,61 @@ namespace robotics_control
                               out tipLength, out straight) && straight;
         }
 
-        /// <summary>
-        /// One frame of the right wrist geometry. The hand direction is the
-        /// palm / fingertip blend; the dorsal axis is the fixed camera +Z, so the
-        /// thumb is never needed. Straight means the hand continues the forearm.
-        /// </summary>
         private static bool TryMeasure(MainJoints s, out float pitch, out float yaw,
                                        out float forearmLength, out float palmLength,
                                        out float tipLength, out bool straight)
         {
             pitch = yaw = forearmLength = palmLength = tipLength = 0f;
             straight = false;
-
-            if (s == null || !s.ElbowRObserved || !s.WristRObserved)
+            if (s == null || !s.ElbowRObserved || !s.WristRValid || !s.ThumbRValid ||
+                !Finite(s.ElbowR) || !Finite(s.WristR) || !Finite(s.ThumbR))
                 return false;
 
             Vector3 forearm = s.WristR - s.ElbowR;
-            if (!Finite(forearm))
-                return false;
             forearmLength = forearm.Length();
-            if (forearmLength < MinForearmLength)
-                return false;
-            Vector3 forearmDir = Vector3.Normalize(forearm);
+            if (forearmLength < 0.10f || !Finite(forearmLength)) return false;
+            forearm /= forearmLength;
 
-            Vector3 palmVec = Vector3.Zero;
-            Vector3 tipVec = Vector3.Zero;
-            bool palmOk = false;
-            bool tipOk = false;
+            Vector3 hand = s.HandR - s.WristR;
+            Vector3 tip = s.HandTipR - s.WristR;
+            palmLength = s.HandRValid ? hand.Length() : 0f;
+            tipLength = s.HandTipRValid ? tip.Length() : 0f;
+            bool hasHand = palmLength >= 0.01f && palmLength <= 0.22f;
+            bool hasTip = tipLength >= 0.03f && tipLength <= 0.30f;
+            float agreement = hasHand && hasTip
+                ? Vector3.Dot(hand / palmLength, tip / tipLength) : -1f;
+            if (hasHand && agreement < 0.85f) hasTip = false;
+            if (!hasHand && !hasTip) return false;
+            if (!hasTip) tipLength = 0f;
+            if (!hasHand) palmLength = 0f;
+            Vector3 direction = hasTip ? tip / tipLength : hand / palmLength;
 
-            if (s.HandRObserved)
-            {
-                palmVec = s.HandR - s.WristR;
-                if (!Finite(palmVec))
-                    return false;
-                palmLength = palmVec.Length();
-                palmOk = palmLength >= MinPalmLength;
-            }
+            Vector3 thumb = s.ThumbR - s.WristR;
+            if (thumb.LengthSquared() > 0.22f * 0.22f) return false;
+            Vector3 side = thumb - direction * Vector3.Dot(thumb, direction);
+            if (side.LengthSquared() < 0.015f * 0.015f) return false;
+            side = Vector3.Normalize(side);
 
-            if (s.HandTipRObserved)
-            {
-                tipVec = s.HandTipR - s.WristR;
-                if (!Finite(tipVec))
-                    return false;
-                tipLength = tipVec.Length();
-                tipOk = tipLength >= MinHandLength;
-            }
+            if (s.WristR.LengthSquared() < 1e-6f) return false;
+            Vector3 ray = Vector3.Normalize(s.WristR);
+            Vector3 view = hasHand ? hand / palmLength : direction;
+            Vector3 palm = Vector3.Cross(view, thumb);
+            bool uncertain = Math.Abs(Vector3.Dot(view, ray)) >= 0.90f ||
+                palm.Length() < 0.015f || Math.Abs(Vector3.Dot(palm, ray)) <= 0.30f * palm.Length();
+            if (uncertain && agreement < 0.94f) return false;
 
-            // Repo right-wrist agreement check: a fingertip that disagrees with
-            // the palm centre is on another finger, so that frame uses the palm
-            // alone. When the hand points at the sensor the two estimates must
-            // agree before either is used, because both are foreshortened.
-            if (palmOk && tipOk)
-            {
-                float agreement = Vector3.Dot(
-                    Vector3.Normalize(palmVec), Vector3.Normalize(tipVec));
-                if (agreement < TipAgreementDrop)
-                {
-                    tipOk = false;
-                }
-                else if (agreement < TipAgreementForeshortened &&
-                         IsEndOn(palmVec, s.WristR))
-                {
-                    return false;
-                }
-            }
-
-            Vector3 handDir;
-            if (palmOk && tipOk)
-            {
-                Vector3 blended = PalmWeight * Vector3.Normalize(palmVec) +
-                                  (1f - PalmWeight) * Vector3.Normalize(tipVec);
-                if (blended.Length() < 0.1f)
-                    return false;
-                handDir = Vector3.Normalize(blended);
-            }
-            else if (palmOk)
-            {
-                handDir = Vector3.Normalize(palmVec);
-            }
-            else if (tipOk)
-            {
-                handDir = Vector3.Normalize(tipVec);
-            }
-            else
-            {
-                return false;
-            }
-
-            // Fixed dorsal normal: the palm faces the Kinect, so the back of the
-            // hand points away from it (+Z). Same assumption as the left project.
-            Vector3 dorsal = Vector3.UnitZ;
-            Vector3 dorsalProj = dorsal - Vector3.Dot(dorsal, forearmDir) * forearmDir;
-            if (dorsalProj.Length() < 0.05f)
-            {
-                Vector3 fallback = Math.Abs(Vector3.Dot(Vector3.UnitY, forearmDir)) < 0.9f
-                    ? Vector3.UnitY
-                    : Vector3.UnitZ;
-                dorsalProj = fallback - Vector3.Dot(fallback, forearmDir) * forearmDir;
-            }
-
-            Vector3 dorsalAxis = Vector3.Normalize(dorsalProj);
-            Vector3 radialAxis = Vector3.Normalize(Vector3.Cross(dorsalAxis, forearmDir));
-
-            float forward = Vector3.Dot(handDir, forearmDir);
-            float flexComp = -Vector3.Dot(handDir, dorsalAxis);
-            float devComp = Vector3.Dot(handDir, radialAxis);
-
-            float rawPitch = (float)(Math.Atan2(flexComp, forward) * (180.0 / Math.PI)) *
-                             FlexExtDirection;
-            float rawYaw = (float)(Math.Atan2(devComp, forward) * (180.0 / Math.PI)) *
-                           DeviationDirection;
-
-            pitch = rawPitch;
-            yaw = rawYaw;
-            if (!Finite(pitch) || !Finite(yaw))
-                return false;
-            // A perfectly straight wrist can land a little below 0.97 because the
-            // hand direction is a palm/tip blend. 0.95 is the auto-zero gate, and
-            // the forearm must point toward the sensor so arms-down cannot latch
-            // a neutral the working pose then reads 30 degrees away from.
-            straight = forward >= 0.95f && forearmDir.Z <= -0.45f;
-            return true;
-        }
-
-        /// <summary>
-        /// True when the hand points at or away from the sensor, where the palm
-        /// and fingertip vectors are foreshortened and their agreement matters.
-        /// </summary>
-        private static bool IsEndOn(Vector3 palmDir, Vector3 wrist)
-        {
-            if (palmDir.LengthSquared() < 1e-9f || wrist.LengthSquared() < 1e-6f)
-                return false;
-
-            float dot = Vector3.Dot(Vector3.Normalize(palmDir), Vector3.Normalize(wrist));
-            return Math.Abs(dot) >= EndOnViewDot;
+            // Undo the bend before projecting onto the forearm's lateral axis.
+            float forward = Vector3.Dot(direction, forearm);
+            if (forward <= -0.95f) return false;
+            Quaternion align = Quaternion.Normalize(new Quaternion(Vector3.Cross(direction, forearm), 1f + forward));
+            side = Vector3.Transform(side, align);
+            Vector3 normal = Vector3.Normalize(Vector3.Cross(forearm, side));
+            float sideways = Vector3.Dot(direction, side);
+            float raised = Vector3.Dot(direction, normal);
+            pitch = (float)(Math.Atan2(raised, Math.Sqrt(forward * forward + sideways * sideways)) * 180.0 / Math.PI);
+            yaw = (float)(Math.Atan2(sideways, forward) * 180.0 / Math.PI);
+            straight = hasTip && forward >= 0.97f;
+            return Finite(pitch) && Finite(yaw);
         }
 
         // Same rejection the repo right wrist gets from ServoOutputGuard.Finite.

@@ -263,6 +263,14 @@ namespace robotics_control
         {
             if (c == null)
                 return;
+            bool pitch = c.Index == (int)ServoIndex.RWristPitch;
+            if (pitch || c.Index == (int)ServoIndex.RWristYaw)
+            {
+                float low = pitch ? 40f : 72f;
+                float high = pitch ? 160f : 130f;
+                c.ServoMin = Clamp(c.ServoMin, low, high);
+                c.ServoMax = Clamp(c.ServoMax, low, high);
+            }
             c.NeutralDeg = NeutralServo(c);
         }
 
@@ -880,6 +888,16 @@ namespace robotics_control
                     ServoConfig c = Servos[r.Index];
                     c.RemapMin = SafeFloat(r.RemapMin, c.RemapMin);
                     c.RemapMax = SafeFloat(r.RemapMax, c.RemapMax);
+                    // Migrate only the old factory 3x wrist mapping. Keep custom profiles.
+                    if ((c.Index == (int)ServoIndex.RWristPitch || c.Index == (int)ServoIndex.RWristYaw) &&
+                        c.RemapMin == 30f && c.RemapMax == -30f && r.NeutralDeg == 90f &&
+                        (c.Index == (int)ServoIndex.RWristPitch
+                            ? r.ServoMin == 15f && r.ServoMax == 165f
+                            : r.ServoMin == 65f && r.ServoMax == 140f))
+                    {
+                        c.RemapMin = 90f;
+                        c.RemapMax = -90f;
+                    }
                     c.ServoMin = Clamp(SafeFloat(r.ServoMin, c.ServoMin), 0f, ServoTravel);
                     c.ServoMax = Clamp(SafeFloat(r.ServoMax, c.ServoMax), 0f, ServoTravel);
                     // Version 6 had no neutral column: its neutral was servo 0.
@@ -1264,6 +1282,12 @@ namespace robotics_control
 
             Add(s, ServoIndex.RWristPitch, "R Wrist Pitch", 37, true);
             Add(s, ServoIndex.RWristYaw, "R Wrist Yaw", 38, true);
+
+            foreach (ServoIndex wrist in new[] { ServoIndex.RWristPitch, ServoIndex.RWristYaw })
+            {
+                s[(int)wrist].NeutralDeg = 90f;
+                ClampNeutral(s[(int)wrist]);
+            }
 
             Add(s, ServoIndex.LWristPitch, "L Wrist Pitch", 30, false);
             Add(s, ServoIndex.LWristYaw, "L Wrist Yaw", 31, false);

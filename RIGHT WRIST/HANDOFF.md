@@ -1,5 +1,13 @@
 # RIGHT WRIST handoff
 
+## 2026-12-14 · Right wrist submission
+
+Source [RightWrist 179a72f](https://github.com/sLurpiixD/RightWrist/commit/179a72f6553d6cf76f2211be9ba0096d794134bc). This entry supersedes older travel and park values. In Reference, use RightWrist.sln and the Uno build on D9/D10. The standalone reference Mega retains D38/D37 and its existing compensated output. Do not use that sketch on the shared Mega.
+
+Form1 adds joint positions and neutral capture. In IkSolver, start with a straight forearm, visible thumb and fingers extended. The elbow-to-wrist vector and thumb-defined palm frame give signed pitch and yaw in degrees. SetWristAngle now inverts pitch as well as yaw. The target is 90 minus each neutral-relative bend, clamped to 40–160 pitch and 72–130 yaw. Check the angle and target columns separately. Unreliable frames hold. The Uno watchdog and app E-stop request 40/90.
+
+The source Release build passed with zero errors or warnings. Offline injected bends of +20° pitch and −20° pitch gave 70° and 110° as expected. Both axes gave 90° at zero. The Uno firmware build remains unverified. Repeat with a stationary open hand, isolated bends and a brief thumb occlusion before powering hardware. Check reacquisition for flips. No firmware upload or powered tests during this sync.
+
 ## 2026-12-13 standalone Mega pitch gear compensation
 
 Branch: `right-wrist/pitch-gear-compensation`. Source: `Reference/Arduino ino/Kinect_Servo_Controller/Kinect_Servo_Controller.ino`, new `servoOutputAngle` helper. Applies only to pitch (wire channel 15, D38), on first attach and every subsequent write after the existing smoothing. Yaw (channel 16, D37, 70–135 degrees), serial format, IK, speed/acceleration configuration and logical watchdog targets are unchanged. No shared firmware changes.

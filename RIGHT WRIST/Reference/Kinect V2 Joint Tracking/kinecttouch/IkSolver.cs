@@ -209,16 +209,23 @@ namespace head_control
 
         public void Calibrate(BodySnapshot snapshot)
         {
+            if (snapshot != null && snapshot.IsCalibrationPose())
+                TrySetNeutral(snapshot);
+        }
+
+        public bool TrySetNeutral(BodySnapshot snapshot)
+        {
             Vector3 forearm, direction, side, normal;
-            if (snapshot == null || !snapshot.IsCalibrationPose() ||
-                !snapshot.TryGetWristFrame(out forearm, out direction, out side, out normal, out _))
-                return;
+            if (snapshot == null || !snapshot.CalibrationReady ||
+                !snapshot.TryGetWristFrame(out forearm, out direction, out side, out normal, out _, requireTip: true))
+                return false;
 
             MeasureBend(forearm, direction, side, normal, out _neutralPitch, out _neutralYaw);
             _handLength = Vector3.Distance(snapshot.WristR, snapshot.HandTipR);
             _lastForearm = forearm;
             _lastPalmSide = side;
             _calibrated = true;
+            return true;
         }
 
         public bool AcceptWristFrame(BodySnapshot raw, out bool palmSideJump)

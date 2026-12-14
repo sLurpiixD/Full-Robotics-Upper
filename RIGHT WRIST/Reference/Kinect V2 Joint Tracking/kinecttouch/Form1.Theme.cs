@@ -334,11 +334,34 @@ namespace head_control
                                          group.ClientSize.Height - 6);
         }
 
+        private TextBox posThumbR, posHandTipR, posElbowR;
+
+        private TextBox AddPositionBox(string name, int column, int row)
+        {
+            TextBox box = new TextBox
+            {
+                Name = name, Multiline = true, ReadOnly = true,
+                Dock = DockStyle.Fill, Margin = posWristR.Margin
+            };
+            tblPositions.Controls.Add(box, column, row);
+            return box;
+        }
+
         private void StyleTelemetry()
         {
+            tblPositions.ColumnCount = tblPositions.RowCount = 2;
+            tblPositions.ColumnStyles[0].Width = 50f;
+            tblPositions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            tblPositions.RowStyles[0] = new RowStyle(SizeType.Percent, 50f);
+            tblPositions.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
+            posThumbR = AddPositionBox("posThumbR", 1, 0);
+            posHandTipR = AddPositionBox("posHandTipR", 0, 1);
+            posElbowR = AddPositionBox("posElbowR", 1, 1);
+            UpdateJointPositions(null);
+
             TextBox[] readouts = new TextBox[]
             {
-                posWristR,
+                posWristR, posThumbR, posHandTipR, posElbowR,
                 angWristR
             };
 
@@ -355,7 +378,7 @@ namespace head_control
             tblPositions.BackColor = Panel;
             tblAngles.BackColor = Panel;
 
-            labelPositionsTitle.Text = "Joint positions (m)";
+            labelPositionsTitle.Text = "Joint positions (m)  ·  Kinect camera space";
             labelPositionsTitle.Font = Display(15f);
             labelPositionsTitle.ForeColor = Amber;
 
@@ -439,6 +462,8 @@ namespace head_control
             lblReachStatus2.Location = new Point(20, 206);
         }
 
+        private Label _neutralHint;
+
         private void StyleButtons()
         {
             StyleOutlineButton(btnRefreshPorts);
@@ -451,6 +476,20 @@ namespace head_control
             StylePrimaryButton(btnApplyKinect);
 
             StyleAccentButton(btnCalibrate, Mint);
+            Button neutral = new Button
+            {
+                Name = "btnSetNeutral", Text = "Set neutral 90\u00B0",
+                Location = new Point(22, 652), Size = new Size(178, 40)
+            };
+            StyleAccentButton(neutral, Mint);
+            neutral.Click += SetNeutral_Click;
+            tabPage1.Controls.Add(neutral);
+            _neutralHint = new Label
+            {
+                Text = "Hold your reference pose with elbow, wrist, hand tip and thumb visible.",
+                AutoSize = true, Location = new Point(216, 663), Font = Body(10f), ForeColor = Bone
+            };
+            tabPage1.Controls.Add(_neutralHint);
             StyleDangerButton(btnEstop);
         }
 
@@ -878,7 +917,6 @@ namespace head_control
             tblPositions.Location = new Point(left, 48);
             tblPositions.Size = new Size(tableWidth, 328);
             tblPositions.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            SetVisibleRowHeights(tblPositions, 82f);
 
             labelAnglesTitle.Location = new Point(left - 2, 390);
             tblAngles.Location = new Point(left, 424);
@@ -949,6 +987,11 @@ namespace head_control
             StyleOutlineButton(_setStraight);
             _setStraight.Click += SetStraightFromManual;
             _benchNotes.Controls.Add(_setStraight);
+            var savePose = new Button { Text = "Save pose CSV", Location = new Point(326, 108),
+                Size = new Size(179, 34) };
+            StyleOutlineButton(savePose);
+            savePose.Click += SaveWristPose;
+            _benchNotes.Controls.Add(savePose);
             _manualMode.CheckedChanged += delegate
             {
                 _manualTarget = null;

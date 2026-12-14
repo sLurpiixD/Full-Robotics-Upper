@@ -42,8 +42,8 @@ float tauSec[SERVO_COUNT];
 
 const unsigned long WATCHDOG_MS = 1000UL;
 const float NEUTRAL_ANGLE = 0.0f;
-const float MIN_ANGLE[SERVO_COUNT] = {15.0f, 65.0f};  // Pitch, yaw.
-const float MAX_ANGLE[SERVO_COUNT] = {165.0f, 140.0f};
+const float MIN_ANGLE[SERVO_COUNT] = {40.0f, 72.0f};  // Pitch, yaw.
+const float MAX_ANGLE[SERVO_COUNT] = {160.0f, 130.0f};
 
 unsigned long lastPacketMs = 0;
 unsigned long lastLoopMs = 0;
